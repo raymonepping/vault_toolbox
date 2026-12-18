@@ -1,0 +1,298 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { healthMode, runDoctor } from '../src/instruments/doctor.ts';
+import { renderHuman } from '../src/render/human.ts';
+import { VaultClient } from '../src/vault/client.ts';
+import type { Config } from '../src/config.ts';
+import type { Finding } from '../src/contract.ts';
+import { startFakeVault } from './helpers/fake-vault.ts';
+
+const NOW = new Date('2026-12-18T10:00:00Z');
+const nowS = NOW.getTime() / 1000;
+const cfg: Config = { addrs: [], token: 'test-token-not-real', timeoutMs: 300, retries: 0 };
+type Routes = Parameters<typeof startFakeVault>[0];
+
+const node = (over: Record<string, unknown> = {}, status = 200, extra: Routes = {}): Routes => ({
+  '/v1/sys/health': () => ({
+    status,
+    body: {
+      initialized: true, sealed: false, standby: false, version: '1.19.0+ent',
+      cluster_name: 'c1', server_time_utc: nowS, ...over,
+    },
+  }),
+  '/v1/sys/seal-status': () => ({ status: 200, body: { type: 'shamir', t: 3, n: 5 } }),
+  '/v1/sys/license/status': () => ({
+    status: 200, body: { data: { autoloaded: { expiration_time: '2027-12-18T00:00:00Z' } } },
+  }),
+  '/v1/auth/token/lookup-self': () => ({
+    status: 200, body: { data: { ttl: 360000, renewable: true, policies: ['root', 'default'] } },
+  }),
+  '/v1/sys/mounts': () => ({ status: 200, body: { data: { 'a/': {}, 'b/': {}, 'c/': {} } } }),
+  '/v1/sys/auth': () => ({ status: 200, body: { data: { 'token/': {} } } }),
+  ...extra,
+});
+
+async function run(nodes: Routes[], ...more: Array<() => Promise<unknown>>) {
+  const vs = await Promise.all(nodes.map((r) => startFakeVault(r)));
+  try {
+    const report = await runDoctor(vs.map((v) => new VaultClient(v.addr, cfg)), { now: NOW });
+    return { report, vs };
+  } finally {
+    await Promise.all(vs.map((v) => v.close()));
+  }
+}
+const find = (fs: Finding[], id: string, subject?: string) =>
+  fs.find((f) => f.id === `doctor.${id}` && (subject === undefined || f.subject === subject));
+
+test('healthMode maps status codes', () => {
+  const m: Record<number, string> = {
+    200: 'active', 429: 'standby', 472: 'dr-secondary', 473: 'perf-standby',
+    474: 'standby-ha-unhealthy', 501: 'not-initialized', 503: 'sealed', 530: 'removed', 418: 'unknown',
+  };
+  for (const [s, mode] of Object.entries(m)) assert.equal(healthMode(Number(s)), mode);
+});
+
+test('healthy active enterprise node: all ok, data filled', async () => {
+  const { report, vs } = await run([node()]);
+  const a = vs[0].addr;
+  assert.equal(report.instrument, 'doctor');
+  for (const id of ['reachable', 'mode', 'skew', 'license', 'token', 'seal']) {
+    assert.ok(['ok', 'info'].includes(find(report.findings, id)!.severity), id);
+  }
+  assert.equal(find(report.findings, 'mode')!.severity, 'ok');
+  assert.match(find(report.findings, 'version')!.detail, /Enterprise/);
+  assert.match(find(report.findings, 'seal')!.detail, /shamir 3\/5/);
+  assert.match(find(report.findings, 'mounts')!.detail, /3/);
+  const d = report.data as any;
+  assert.equal(d.nodes[0].addr, a);
+  assert.equal(d.nodes[0].mode, 'active');
+  assert.equal(d.nodes[0].enterprise, true);
+  assert.equal(d.nodes[0].seal_type, 'shamir');
+  assert.equal(d.checks.length, 1);
+  assert.equal(d.checks[0].from, a);
+  assert.deepEqual(d.checks[0].token.policies, ['default', 'root']);
+  assert.equal(d.checks[0].mounts, 3);
+  assert.equal(d.checks[0].auths, 1);
+  assert.equal(d.checks[0].license.days, 364);
+  assert.equal(report.kind, 'doctor');
+});
+
+test('mode derives from body: standby, perf-standby, dr-secondary, sealed, uninitialized', async () => {
+  const cases: Array<[Record<string, unknown>, number, string, string]> = [
+    [{ standby: true }, 200, 'standby', 'ok'],
+    [{ standby: true, performance_standby: true }, 200, 'perf-standby', 'ok'],
+    [{ replication_dr_mode: 'secondary' }, 472, 'dr-secondary', 'warn'],
+    [{ sealed: true }, 503, 'sealed', 'fail'],
+    [{ initialized: false }, 501, 'not-initialized', 'fail'],
+    [{}, 530, 'removed', 'fail'],
+  ];
+  for (const [over, status, mode, sev] of cases) {
+    const { report } = await run([node(over, status)]);
+    assert.equal((report.data as any).nodes[0].mode, mode, mode);
+    assert.equal(find(report.findings, 'mode')!.severity, sev, mode);
+  }
+});
+
+test('clock skew thresholds', async () => {
+  for (const [off, sev] of [[2, 'ok'], [30, 'warn'], [600, 'fail']] as const) {
+    const { report } = await run([node({ server_time_utc: nowS + off })]);
+    assert.equal(find(report.findings, 'skew')!.severity, sev, String(off));
+  }
+});
+
+test('licence: soon warn, past fail, 403 warn; OSS skips', async () => {
+  const lic = (iso: string) => ({
+    '/v1/sys/license/status': () => ({ status: 200, body: { data: { autoloaded: { expiration_time: iso } } } }),
+  });
+  let r = await run([node({}, 200, lic('2027-01-05T00:00:00Z'))]);
+  assert.equal(find(r.report.findings, 'license')!.severity, 'warn');
+  r = await run([node({}, 200, lic('2026-12-01T00:00:00Z'))]);
+  assert.equal(find(r.report.findings, 'license')!.severity, 'fail');
+  r = await run([node({}, 200, { '/v1/sys/license/status': () => ({ status: 403 }) })]);
+  const f = find(r.report.findings, 'license')!;
+  assert.equal(f.severity, 'warn');
+  assert.match(f.detail, /forbidden \(token lacks read on sys\/license\/status\)/);
+  r = await run([node({ version: '1.19.0' })]);
+  assert.equal(find(r.report.findings, 'license'), undefined);
+});
+
+test('cluster checks: split brain, zero active, version mismatch, two clusters ok', async () => {
+  let r = await run([node(), node()]);
+  const split = r.report.findings.find((f) => f.subject === 'cluster:c1' && f.severity === 'fail');
+  assert.match(split!.detail, /split brain/);
+  r = await run([node({ standby: true }), node({ standby: true })]);
+  assert.match(r.report.findings.find((f) => f.subject === 'cluster:c1' && f.severity === 'fail')!.detail, /no active/);
+  r = await run([node(), node({ standby: true, version: '1.19.1+ent' })]);
+  assert.equal(r.report.findings.find((f) => f.subject === 'cluster:c1' && f.severity === 'warn')!.id, 'doctor.cluster_versions');
+  r = await run([node(), node({ cluster_name: 'c2' })]);
+  const cl = r.report.findings.filter((f) => f.subject.startsWith('cluster:'));
+  assert.ok(cl.length >= 2 && cl.every((f) => f.severity === 'ok'));
+});
+
+test('token: short ttl warn, non-expiring info, 403 fail; cluster-wide checks run once on active node', async () => {
+  const tok = (ttl: number) => ({
+    '/v1/auth/token/lookup-self': () => ({ status: 200, body: { data: { ttl, renewable: false, policies: ['default'] } } }),
+  });
+  let r = await run([node({}, 200, tok(3599))]);
+  assert.equal(find(r.report.findings, 'token')!.severity, 'warn');
+  assert.equal(find(r.report.findings, 'token')!.hint, 'token expires within 1 hour');
+  r = await run([node({}, 200, tok(86381))]);
+  assert.equal(find(r.report.findings, 'token')!.severity, 'ok');
+  r = await run([node({}, 200, tok(0))]);
+  assert.equal(find(r.report.findings, 'token')!.severity, 'info');
+  r = await run([node({}, 200, { '/v1/auth/token/lookup-self': () => ({ status: 403 }) })]);
+  const f = find(r.report.findings, 'token')!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /token rejected/);
+  const two = await run([node({ standby: true }), node()]);
+  assert.equal(two.report.findings.filter((x) => x.id === 'doctor.token').length, 1);
+  assert.equal(find(two.report.findings, 'token')!.subject, two.vs[1].addr);
+});
+
+test('403 on mounts and auth is warn; 307 is warn naming the host; run continues', async () => {
+  const { report } = await run([
+    node({}, 200, {
+      '/v1/sys/mounts': () => ({ status: 403 }),
+      '/v1/sys/auth': () => ({ status: 307, headers: { location: 'http://other.example:8200/v1/sys/auth' } }),
+    }),
+  ]);
+  assert.equal(find(report.findings, 'mounts')!.severity, 'warn');
+  assert.match(find(report.findings, 'mounts')!.detail, /forbidden \(token lacks read on sys\/mounts\)/);
+  const a = find(report.findings, 'auths')!;
+  assert.equal(a.severity, 'warn');
+  assert.match(a.detail, /redirected to other\.example:8200, not followed/);
+  assert.equal(report.findings.some((f) => f.severity === 'fail'), false);
+});
+
+test('a hanging node yields one unreachable fail; the other node still reports', async () => {
+  const slow = await startFakeVault({ '/v1/sys/health': () => ({ status: 200, delayMs: 1500 }) });
+  const good = await startFakeVault(node());
+  try {
+    const t0 = Date.now();
+    const report = await runDoctor(
+      [new VaultClient(slow.addr, cfg), new VaultClient(good.addr, cfg)], { now: NOW },
+    );
+    assert.ok(Date.now() - t0 < 1200);
+    const mine = report.findings.filter((f) => f.subject === slow.addr);
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0].severity, 'fail');
+    assert.match(mine[0].detail, /unreachable: timeout/);
+    assert.equal(find(report.findings, 'mode', good.addr)!.severity, 'ok');
+  } finally {
+    await slow.close();
+    await good.close();
+  }
+});
+
+test('renderHuman: symbols, hint line, summary; colour only when asked', () => {
+  const base = { evidence: {}, subject: 'n1' };
+  const report = {
+    tool: 'vault_toolbox', version: '0', instrument: 'doctor', target: {}, generated_at: '', data: null,
+    findings: [
+      { ...base, id: 'a', title: 'A', severity: 'ok', detail: 'fine' },
+      { ...base, id: 'b', title: 'B', severity: 'info', detail: 'note' },
+      { ...base, id: 'c', title: 'C', severity: 'warn', detail: 'hmm', hint: 'do x' },
+      { ...base, id: 'd', title: 'D', severity: 'fail', detail: 'bad' },
+    ],
+  } as const;
+  const plain = renderHuman(report as any, { color: false });
+  assert.match(plain, /✓ n1/);
+  assert.match(plain, /· n1/);
+  assert.match(plain, /! n1/);
+  assert.match(plain, /✗ n1/);
+  assert.match(plain, /hint: do x/);
+  assert.match(plain, /1 ok, 1 info, 1 warn, 1 fail/);
+  assert.equal(plain.includes('\u001b['), false);
+  assert.ok(renderHuman(report as any, { color: true }).includes('\u001b['));
+});
+
+test('fix1: seal-status hangs after health ok: node keeps earlier findings plus one fail', async () => {
+  const { report, vs } = await run([node({}, 200, { '/v1/sys/seal-status': () => ({ status: 200, delayMs: 1500 }) })]);
+  const a = vs[0].addr;
+  assert.equal(find(report.findings, 'mode', a)!.severity, 'ok');
+  const f = find(report.findings, 'seal', a)!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /seal unreachable: timeout/);
+  assert.equal(report.findings.filter((x) => x.subject === a && x.id === 'doctor.reachable').length, 1);
+});
+
+test('fix2: cluster-wide check drops mid-run: earlier data kept, one fail, no orphan data', async () => {
+  const { report } = await run([node({}, 200, { '/v1/sys/mounts': () => ({ status: 200, delayMs: 1500 }) })]);
+  const d = report.data as any;
+  assert.equal(d.checks[0].token.policies.length, 2);
+  assert.equal(d.checks[0].mounts, undefined);
+  assert.equal(d.checks[0].auths, 1);
+  const f = find(report.findings, 'mounts')!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /mounts unreachable: timeout/);
+});
+
+test('fix3: a sealed node without cluster_name next to a healthy cluster adds no cluster:unknown', async () => {
+  const { report } = await run([node(), node({ sealed: true, cluster_name: undefined }, 503)]);
+  assert.equal(report.findings.some((f) => f.subject === 'cluster:unknown'), false);
+  assert.equal(find(report.findings, 'cluster_active', 'cluster:c1')!.severity, 'ok');
+});
+
+test('fix4: no token configured: one warn, no authenticated calls, no fail', async () => {
+  const v = await startFakeVault(node());
+  try {
+    const report = await runDoctor([new VaultClient(v.addr, { ...cfg, token: undefined })], { now: NOW, noToken: true });
+    const f = find(report.findings, 'token')!;
+    assert.equal(f.severity, 'warn');
+    assert.match(f.detail, /no token configured/);
+    assert.match(f.hint!, /VAULT_TOKEN_FILE/);
+    assert.equal(report.findings.some((x) => x.severity === 'fail'), false);
+    assert.equal(v.calls.some((c) => c.path === '/v1/auth/token/lookup-self'), false);
+  } finally {
+    await v.close();
+  }
+});
+
+test('fix5: 307 on health and on seal-status is reported with the Location host', async () => {
+  const loc = { location: 'http://other.example:8200/x' };
+  let r = await run([node({}, 200, { '/v1/sys/seal-status': () => ({ status: 307, headers: loc }) })]);
+  assert.match(find(r.report.findings, 'seal')!.detail, /redirected to other\.example:8200, not followed/);
+  r = await run([node({}, 200, { '/v1/sys/health': () => ({ status: 307, headers: loc }) })]);
+  assert.ok(r.report.findings.some((f) => f.id === 'doctor.reachable' && /redirected to other\.example:8200, not followed/.test(f.detail)));
+});
+
+test('two clusters, token valid on one only: same findings in both address orders, no fail', async () => {
+  const other = (over: Routes = {}): Routes => node({ cluster_name: 'c2' }, 200, { '/v1/auth/token/lookup-self': () => ({ status: 403 }), ...over });
+  const shape = async (swap: boolean) => {
+    const vs = await Promise.all([startFakeVault(node()), startFakeVault(other())]);
+    try {
+      const cs = vs.map((v) => new VaultClient(v.addr, cfg));
+      const report = await runDoctor(swap ? cs.reverse() : cs, { now: NOW });
+      return { report, vs };
+    } finally {
+      await Promise.all(vs.map((v) => v.close()));
+    }
+  };
+  const a = await shape(false);
+  const b = await shape(true);
+  const norm = (x: typeof a) => x.report.findings.map((f) => `${f.id}|${f.subject.replace(x.vs[0].addr, 'N1').replace(x.vs[1].addr, 'N2')}|${f.severity}|${f.detail}`);
+  assert.deepEqual(norm(a), norm(b));
+  for (const x of [a, b]) {
+    assert.equal(x.report.findings.some((f) => f.severity === 'fail'), false);
+    const scope = find(x.report.findings, 'token_scope')!;
+    assert.equal(scope.subject, 'cluster:c2');
+    assert.equal(scope.severity, 'info');
+    assert.equal(scope.detail, 'token not valid on this cluster; authenticated checks skipped');
+    assert.equal((x.report.data as any).checks.length, 1);
+  }
+});
+
+test('token accepted nowhere: token rejected fail', async () => {
+  const r = await run([node({}, 200, { '/v1/auth/token/lookup-self': () => ({ status: 403 }) }),
+    node({ cluster_name: 'c2' }, 200, { '/v1/auth/token/lookup-self': () => ({ status: 403 }) })]);
+  assert.equal(r.report.findings.filter((f) => f.id === 'doctor.token' && f.severity === 'fail').length, 2);
+  assert.equal(find(r.report.findings, 'token_scope'), undefined);
+});
+
+test('every doctor id is doctor.<snake_case> and every subject is a node, cluster:<name> or report', async () => {
+  const { report, vs } = await run([node(), node({ standby: true, cluster_name: 'c2' })]);
+  for (const f of report.findings) {
+    assert.match(f.id, /^doctor\.[a-z][a-z0-9_]*$/);
+    assert.ok(vs.some((v) => v.addr === f.subject) || f.subject.startsWith('cluster:') || f.subject === 'report', f.subject);
+  }
+});

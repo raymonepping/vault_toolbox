@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local-only paths; a real token lives in .secrets/ and must never be scanned or printed"
+paths = [
+  '''node_modules/''',
+  '''\.secrets/''',
+  '''reports/''',
+  '''\.build/''',
+]

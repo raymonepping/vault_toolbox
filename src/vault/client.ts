@@ -1,0 +1,87 @@
+import http from 'node:http';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
+import type { Config } from '../config.ts';
+
+export interface VaultReply {
+  status: number;
+  json: unknown;
+  location?: string;
+}
+
+export class VaultUnreachable extends Error {
+  addr: string;
+  reason: string;
+  constructor(addr: string, reason: string) {
+    super(`${addr} unreachable: ${reason}`);
+    this.addr = addr;
+    this.reason = reason;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const retryable = (s: number) => s === 429 || (s >= 500 && s !== 501 && s !== 503);
+
+export class VaultClient {
+  readonly addr: string;
+  private cfg: Config;
+  private ca?: Buffer;
+
+  constructor(addr: string, cfg: Config) {
+    this.addr = addr;
+    this.cfg = cfg;
+    if (cfg.caCert) this.ca = readFileSync(cfg.caCert);
+  }
+
+  async get(
+    path: string,
+    opts: { auth?: boolean; query?: Record<string, string> } = {},
+  ): Promise<VaultReply> {
+    const url = new URL(path, this.addr);
+    for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, v);
+    const headers: Record<string, string> = {};
+    if (opts.auth !== false && this.cfg.token) headers['X-Vault-Token'] = this.cfg.token;
+    if (this.cfg.namespace) headers['X-Vault-Namespace'] = this.cfg.namespace;
+
+    let reason = 'unknown';
+    for (let attempt = 0; attempt <= this.cfg.retries; attempt++) {
+      if (attempt > 0) await sleep(200 * 2 ** (attempt - 1));
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), this.cfg.timeoutMs);
+      const signal = ac.signal;
+      try {
+        const reply = await this.once(url, headers, signal);
+        if (!retryable(reply.status) || attempt === this.cfg.retries) return reply;
+        reason = `HTTP ${reply.status}`;
+      } catch (e) {
+        // Node error messages carry no request headers, so no token can leak here.
+        reason = signal.aborted
+          ? `timeout after ${this.cfg.timeoutMs} ms`
+          : String((e as { code?: string }).code ?? 'network error');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw new VaultUnreachable(this.addr, reason);
+  }
+
+  private once(url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<VaultReply> {
+    return new Promise((resolve, reject) => {
+      const lib = url.protocol === 'https:' ? https : http;
+      const req = lib.request(url, { method: 'GET', headers, signal, ca: this.ca, rejectUnauthorized: true }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('error', (e) => { reject(e); });
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json: unknown = null;
+          try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON body stays null */ }
+          const location = res.headers.location;
+          resolve({ status: res.statusCode ?? 0, json, ...(location ? { location } : {}) });
+        });
+      });
+      req.on('error', (e) => { reject(e); });
+      req.end();
+    });
+  }
+}

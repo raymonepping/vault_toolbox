@@ -115,6 +115,7 @@ docker-compose.override.yml
 ########################################
 .env
 .env.*
+!.env.example
 
 ########################################
 # 🛠️ Terraform
@@ -228,3 +229,8 @@ AGENTS.override.md
 
 # AI assistant tooling (local only)
 .bob/
+
+# vault_toolbox
+.secrets/
+reports/
+.build/

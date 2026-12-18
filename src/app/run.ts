@@ -1,0 +1,129 @@
+// Service layer: one function per command, plain typed options in, rendered files out.
+// The CLI and a later HTTP API both call these; nothing here parses argv or prints.
+import { readFileSync } from 'node:fs';
+import { loadFilter } from '../activity/filter.ts';
+import { InputError, normalizeActivity } from '../activity/normalize.ts';
+import type { ActivityDoc } from '../activity/normalize.ts';
+import { loadConfig, UsageError } from '../config.ts';
+import { exitCode } from '../contract.ts';
+import type { Report } from '../contract.ts';
+import { renderReportFiles } from '../io/write.ts';
+import { countClients, diffClients, namespacePrefixes } from '../instruments/consumption.ts';
+import { runClients } from '../instruments/clients.ts';
+import { runDoctor } from '../instruments/doctor.ts';
+import { VaultClient } from '../vault/client.ts';
+
+export interface CommandResult {
+  report: Report;
+  /** File name stem of the report outputs (`<base>.json`, `<base>-*.csv`, `<base>.md`). */
+  base: string;
+  exitCode: 0 | 1;
+  /** Rendered outputs in memory, keyed by file name. */
+  files: Record<string, string>;
+}
+
+type Rows = Record<string, Array<Record<string, unknown>>>;
+type Locale = 'en' | 'eu';
+
+function finish(base: string, report: Report, csv: Rows, locale: Locale, top: number, extra: Record<string, string> = {}): CommandResult {
+  return { report, base, exitCode: exitCode(report), files: { ...renderReportFiles(base, report, { markdown: true, csv, locale, top }), ...extra } };
+}
+
+export function readDoc(file: string): ActivityDoc {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    throw new InputError(`${file}: cannot read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    // The parser message quotes the input: never echo it.
+    throw new InputError(`${file}: not valid JSON`);
+  }
+  return normalizeActivity(raw, file);
+}
+
+const need = (cmd: string, name: string, v: string | undefined): string => {
+  if (!v) throw new UsageError(`${cmd}: --${name} is required`);
+  return v;
+};
+
+export async function runDoctorCommand(o: { env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string; now: Date }): Promise<CommandResult> {
+  const cfg = loadConfig(o.env, { addr: o.addr, namespace: o.namespace, timeout: o.timeout });
+  const report = await runDoctor(cfg.addrs.map((a) => new VaultClient(a, cfg)), { now: o.now, noToken: !cfg.token });
+  return finish('doctor', report, {}, 'en', 10);
+}
+
+export interface CountOpts { file?: string; filter?: string; entitlement?: number; top: number; csvLocale: Locale; now: Date }
+
+export async function runConsumptionCount(o: CountOpts): Promise<CommandResult> {
+  const file = need('consumption count', 'file', o.file);
+  const doc = readDoc(file);
+  const filter = o.filter ? loadFilter(o.filter) : undefined;
+  const report = countClients(doc, { filter, entitlement: o.entitlement, top: o.top, now: o.now, source: file });
+  const d = report.data as Rows;
+  return finish('consumption-count', report, { namespaces: d.namespaces!, mounts: d.mounts!, months: d.months! }, o.csvLocale, o.top);
+}
+
+export async function runConsumptionDiff(o: { old?: string; new?: string; filter?: string; top: number; csvLocale: Locale; now: Date }): Promise<CommandResult> {
+  const oldF = need('consumption diff', 'old', o.old);
+  const newF = need('consumption diff', 'new', o.new);
+  const [od, nd] = [readDoc(oldF), readDoc(newF)];
+  const filter = o.filter ? loadFilter(o.filter) : undefined;
+  const report = diffClients(od, nd, { filter, top: o.top, now: o.now, oldSource: oldF, newSource: newF });
+  return finish('consumption-diff', report, { namespaces: (report.data as any).namespaces }, o.csvLocale, o.top);
+}
+
+export async function runConsumptionNamespaces(o: { file?: string; filter?: string; suggestThresholdPct: number; now: Date }): Promise<CommandResult> {
+  const file = need('consumption namespaces', 'file', o.file);
+  const doc = readDoc(file);
+  const filter = o.filter ? loadFilter(o.filter) : undefined;
+  const report = namespacePrefixes(doc, { suggestThresholdPct: o.suggestThresholdPct, filter, now: o.now, source: file });
+  return finish('consumption-namespaces', report, { prefixes: (report.data as any).prefixes }, 'en', 10);
+}
+
+// Default window: the last 12 full calendar months before now, UTC.
+export function defaultWindow(now: Date): { start: string; end: string } {
+  const [y, m] = [now.getUTCFullYear(), now.getUTCMonth()];
+  return { start: iso(new Date(Date.UTC(y, m - 12, 1))), end: iso(new Date(Date.UTC(y, m, 1) - 1000)) };
+}
+const iso = (d: Date): string => d.toISOString().replace('.000Z', 'Z');
+
+// Date-only is read as UTC (end: the last second of that day); a date-time needs Z or an offset, never the host zone.
+export function parseWhen(name: 'start' | 'end', v: string): string {
+  const bad = () => new UsageError(`--${name} must be YYYY-MM-DD or an ISO 8601 time with Z or +hh:mm: ${v}`);
+  let t: number;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    t = Date.parse(`${v}T${name === 'start' ? '00:00:00' : '23:59:59'}Z`);
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(v)) {
+    t = Date.parse(v);
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v)) {
+    throw new UsageError(`--${name} needs a zone (Z or +hh:mm): ${v}`);
+  } else {
+    throw bad();
+  }
+  if (Number.isNaN(t)) throw bad();
+  return iso(new Date(t));
+}
+
+export interface ClientsOpts {
+  env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string;
+  start?: string; end?: string; filter?: string; entitlement?: number; top: number; csvLocale: Locale; now: Date;
+}
+
+export async function runClientsCommand(o: ClientsOpts): Promise<CommandResult> {
+  const win = defaultWindow(o.now);
+  const start = o.start === undefined ? win.start : parseWhen('start', o.start);
+  const end = o.end === undefined ? win.end : parseWhen('end', o.end);
+  if (Date.parse(start) >= Date.parse(end)) throw new UsageError('--start must be before --end');
+  const cfg = loadConfig(o.env, { addr: o.addr, namespace: o.namespace, timeout: o.timeout });
+  if (!cfg.token) throw new UsageError('clients needs a token (VAULT_TOKEN_FILE)');
+  const filter = o.filter ? loadFilter(o.filter) : undefined;
+  const { report, export: exp } = await runClients(new VaultClient(cfg.addrs[0]!, cfg), { start, end, filter, entitlement: o.entitlement, top: o.top, now: o.now });
+  const d = report.data as Rows;
+  const extra = exp ? { [`activity-${start.slice(0, 10)}_${end.slice(0, 10)}.json`]: JSON.stringify(exp, null, 2) + '\n' } : {};
+  return finish('clients', report, { namespaces: d.namespaces!, mounts: d.mounts!, months: d.months! }, o.csvLocale, o.top, extra);
+}

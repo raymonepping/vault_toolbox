@@ -1,0 +1,14 @@
+{
+  "mode": "exclude",
+  "exclude_namespaces": [
+    "^sandbox/",
+    "^deleted",
+    "^dev/"
+  ],
+  "non_production_namespaces": [
+    "^sandbox/",
+    "^deleted",
+    "^dev/",
+    "^payments/eu/"
+  ]
+}

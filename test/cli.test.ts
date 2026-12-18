@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { main } from '../src/cli.ts';
+import { startFakeVault } from './helpers/fake-vault.ts';
+
+const TOKEN = 'test-token-not-real';
+const NOW = new Date('2026-12-18T10:00:00Z');
+
+function io() {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { stdout: (s: string) => out.push(s), stderr: (s: string) => err.push(s), now: () => NOW } };
+}
+const vault = (sealed: boolean) =>
+  startFakeVault({
+    '/v1/sys/health': () => ({
+      status: sealed ? 503 : 200,
+      body: { initialized: true, sealed, version: '1.19.0', cluster_name: 'c1', server_time_utc: NOW.getTime() / 1000 },
+    }),
+    '/v1/sys/seal-status': () => ({ status: 200, body: { type: 'shamir', t: 1, n: 1 } }),
+    '/v1/auth/token/lookup-self': () => ({ status: 200, body: { data: { ttl: 999999, policies: ['default'] } } }),
+    '/v1/sys/mounts': () => ({ status: 200, body: { data: {} } }),
+    '/v1/sys/auth': () => ({ status: 200, body: { data: {} } }),
+  });
+
+test('doctor --json prints a Report, exit 1 when a node is sealed, token never printed', async () => {
+  const v = await vault(true);
+  try {
+    const t = io();
+    const code = await main(['doctor', '--json', '--addr', v.addr], { VAULT_TOKEN: TOKEN }, t.io);
+    assert.equal(code, 1);
+    const report = JSON.parse(t.out.join(''));
+    assert.equal(report.instrument, 'doctor');
+    assert.equal(report.generated_at, NOW.toISOString());
+    assert.equal((t.out.join('') + t.err.join('')).includes(TOKEN), false);
+  } finally {
+    await v.close();
+  }
+});
+
+test('doctor human output, exit 0 when healthy', async () => {
+  const v = await vault(false);
+  try {
+    const t = io();
+    const code = await main(['doctor', '--no-color'], { VAULT_TOKEN: TOKEN, VAULT_ADDR: v.addr }, t.io);
+    assert.equal(code, 0);
+    assert.match(t.out.join(''), /✓/);
+    assert.equal((t.out.join('') + t.err.join('')).includes(TOKEN), false);
+  } finally {
+    await v.close();
+  }
+});
+
+test('unknown command and usage errors return 2 with usage on stderr', async () => {
+  let t = io();
+  assert.equal(await main(['nope'], {}, t.io), 2);
+  assert.match(t.err.join(''), /usage/i);
+  t = io();
+  assert.equal(await main(['doctor', '--bogus'], {}, t.io), 2);
+  t = io();
+  assert.equal(await main(['doctor'], { VAULT_SKIP_VERIFY: '1', VAULT_ADDR: 'http://127.0.0.1:1' }, t.io), 2);
+  assert.match(t.err.join(''), /VAULT_SKIP_VERIFY/);
+  assert.equal(t.out.length, 0);
+});
+
+test('human output strips control characters from Vault strings', async () => {
+  const { renderHuman } = await import('../src/render/human.ts');
+  const { makeReport } = await import('../src/contract.ts');
+  const r = makeReport('doctor', {}, [{ id: 'doctor.x', subject: 'cluster:a\u001b[31mb', title: 'T\u0007', severity: 'info', detail: 'd\u009b1\u007f\tok', evidence: {}, hint: 'h\u001b' }], {}, new Date(0));
+  const out = renderHuman(r, { color: false });
+  assert.equal(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(out), false);
+  assert.ok(out.includes('\tok'));
+});

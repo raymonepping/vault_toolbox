@@ -1,9 +1,20 @@
 {
-  "name": "app",
+  "name": "vault_toolbox",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
+  "bin": {
+    "vtbx": "src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "start": "node index.js",
-    "test": "node -e \"console.log('ok')\""
+    "test": "node --test test/",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }
