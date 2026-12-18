@@ -1,4 +1,4 @@
-import { makeReport } from '../contract.ts';
+import { makeReport, plural } from '../contract.ts';
 import type { Finding, Report, Severity } from '../contract.ts';
 import { VaultUnreachable } from '../vault/client.ts';
 import type { VaultClient, VaultReply } from '../vault/client.ts';
@@ -111,8 +111,8 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
   const addr = info.addr;
   const entry: Record<string, unknown> = { from: addr, cluster };
   // A failed check adds one fail and keeps the data of the checks that already succeeded.
-  const step = async (id: string, title: string, fn: () => Promise<void>) => {
-    try { await fn(); } catch (e) { fs.push(unreachable(addr, id, title, e)); }
+  const step = async <T>(id: string, title: string, fn: () => Promise<T>): Promise<T | undefined> => {
+    try { return await fn(); } catch (e) { fs.push(unreachable(addr, id, title, e)); return undefined; }
   };
 
   let ok = false;
@@ -137,8 +137,10 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
   if (rejected) return { state: 'rejected', fail: rejected };
   if (!ok) return { state: 'other' };
 
-  if (info.enterprise) {
-    await step('license', 'Licence', async () => {
+  // Licence, mounts and auths run at once, so a node that hangs after the token check costs one timeout, not three.
+  // Each step returns its entry value; the entry is built after, in a fixed key order.
+  const [license, mounts, auths] = await Promise.all([
+    !info.enterprise ? undefined : step('license', 'Licence', async () => {
       const path = 'sys/license/status';
       const r = await c.get(`/v1/${path}`);
       const g = guard(r, path, addr, 'license', 'Licence');
@@ -146,25 +148,24 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
       const exp = asBody(asBody(asBody(r.json).data).autoloaded).expiration_time;
       const days = Math.floor((Date.parse(exp) - now.getTime()) / 86_400_000);
       if (Number.isNaN(days)) return void fs.push(mk(addr, 'license', 'Licence', 'warn', 'no expiry time in reply'));
-      entry.license = { expiration_time: exp, days };
       fs.push(mk(addr, 'license', 'Licence', days < 0 ? 'fail' : days < 30 ? 'warn' : 'ok',
-        days < 0 ? `expired ${-days} days ago` : `expires in ${days} days`, { expiration_time: exp, days },
+        days < 0 ? `expired ${plural(-days, 'day')} ago` : `expires in ${plural(days, 'day')}`, { expiration_time: exp, days },
         days < 30 ? 'renew the licence' : undefined));
-    });
-  }
-
-  for (const [path, id, title] of [
-    ['sys/mounts', 'mounts', 'Secret mounts'], ['sys/auth', 'auths', 'Auth methods'],
-  ] as const) {
-    await step(id, title, async () => {
-      const r = await c.get(`/v1/${path}`);
-      const g = guard(r, path, addr, id, title);
-      if (g) return void fs.push(g);
-      const n = Object.keys(asBody(asBody(r.json).data)).length;
-      entry[id] = n;
-      fs.push(mk(addr, id, title, 'info', `${n}`, { count: n }));
-    });
-  }
+      return { expiration_time: exp, days };
+    }),
+    ...([['sys/mounts', 'mounts', 'Secret mounts'], ['sys/auth', 'auths', 'Auth methods']] as const).map(([path, id, title]) =>
+      step(id, title, async () => {
+        const r = await c.get(`/v1/${path}`);
+        const g = guard(r, path, addr, id, title);
+        if (g) return void fs.push(g);
+        const n = Object.keys(asBody(asBody(r.json).data)).length;
+        fs.push(mk(addr, id, title, 'info', `${n}`, { count: n }));
+        return n;
+      })),
+  ]);
+  if (license !== undefined) entry.license = license;
+  if (mounts !== undefined) entry.mounts = mounts;
+  if (auths !== undefined) entry.auths = auths;
   return { state: 'accepted', entry };
 }
 
@@ -175,7 +176,7 @@ function clusterChecks(nodes: NodeInfo[], fs: Finding[]): void {
   for (const [name, ns] of groups) {
     const subject = `cluster:${name}`;
     const active = ns.filter((n) => n.mode === 'active').length;
-    if (active > 1) fs.push(mk(subject, 'cluster_active', 'Active nodes', 'fail', `split brain: ${active} active nodes`, { active }, 'two active nodes in one cluster: stop one and investigate'));
+    if (active > 1) fs.push(mk(subject, 'cluster_active', 'Active nodes', 'fail', `split brain: ${plural(active, 'active node')}`, { active }, 'two active nodes in one cluster: stop one and investigate'));
     else if (active === 0) fs.push(mk(subject, 'cluster_active', 'Active nodes', 'fail', 'no active node', { active }, 'check seal state and raft quorum'));
     else fs.push(mk(subject, 'cluster_active', 'Active nodes', 'ok', '1 active node', { active }));
     const versions = [...new Set(ns.map((n) => n.version).filter((v): v is string => v !== null))].sort();
@@ -227,12 +228,12 @@ export async function runDoctor(clients: VaultClient[], opts: { now?: Date; noTo
       const key = n.cluster_name ? `cluster:${n.cluster_name}` : n.addr;
       groups.set(key, [...(groups.get(key) ?? []), n]);
     }
-    const results = [];
-    for (const [subject, ns] of groups) {
+    // Clusters are checked at once; results keep the group order, and the report is sorted after.
+    const results = await Promise.all([...groups].map(async ([subject, ns]) => {
       const target = ns.find((n) => n.mode === 'active') ?? ns[0]!;
       const fs: Finding[] = [];
-      results.push({ subject, target, fs, auth: await authChecks(clientOf.get(target.addr)!, target, target.cluster_name, now, fs) });
-    }
+      return { subject, target, fs, auth: await authChecks(clientOf.get(target.addr)!, target, target.cluster_name, now, fs) };
+    }));
     const anyAccepted = results.some((r) => r.auth.state === 'accepted');
     for (const r of results) {
       findings.push(...r.fs);

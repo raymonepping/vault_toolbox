@@ -17,6 +17,10 @@ Exit codes: 0 no `fail`, 1 any `fail`, 2 usage or input error, 3 unexpected erro
 
 Common to `doctor` and `clients`: `--addr URL`, `--namespace NS`, `--timeout MS`.
 Output: `--json` prints the report as JSON, `--no-color`, `--out DIR` writes the report files.
+A flag the command does not use (`doctor --top`, `serve --addr`) is a usage error (exit 2).
+An address keeps its path prefix (`https://gw.example/vault`), so a Vault behind a reverse proxy path works.
+When `VAULT_TOKEN_FILE` is readable by group or others, `doctor` and `clients` add an `info` finding
+`<instrument>.token_file_mode` with the hint `chmod 600 <path>`.
 
 ### doctor
 
@@ -30,6 +34,9 @@ Nodes are grouped by cluster name. The token, licence, mount and auth checks run
 active node, whatever the address order. A cluster that rejects the token while another accepts it gets one
 `info` finding `doctor.token_scope`; if no cluster accepts it, `doctor.token` fails. Repeated addresses count once.
 Results of those checks are in `data.checks`, one entry per cluster with `from` (the node that answered).
+Clusters are checked at once, and so are a cluster's licence, mounts and auth methods. The health, seal and token
+calls of one node run one after another, so a node that hangs after answering health can cost up to three timeout
+windows (the licence, mounts and auth calls share one).
 
 ### clients
 
@@ -37,7 +44,15 @@ Results of those checks are in `data.checks`, one entry per cluster with `from` 
 `--top N` (default 10), `--out DIR`, `--csv-locale en|eu`. Needs a token.
 
 With `--out` it writes `clients.json`, `clients.md`, CSVs and `activity-<start>_<end>.json`,
-the export that `consumption` reads.
+the export that `consumption` reads. The file is named after the window you asked for; its content is the
+window Vault answered.
+
+Vault may answer for a wider window than asked (it aligns the activity query to its own periods). The
+report window (`target.start`, `target.end`) is the one Vault answered; the requested one is in
+`target.requested_start` and `target.requested_end`, and an `info` finding `clients.window` names both
+when they differ. A month that shows more clients than the window total is a `warn`
+(`consumption.month_over_total`): Vault's months and total disagree, and the toolbox does not pick one.
+The activity query gets its own 120 s timeout (or `--timeout`, if longer) and is not resent on timeout.
 
 The default window is the last 12 full UTC months and excludes the current month, so a lab
 started this month shows "no activity". Pass `--start` and `--end` to
@@ -58,6 +73,13 @@ node src/cli.ts consumption namespaces --file activity.json --suggest-threshold 
 - `namespaces --file F [--filter F] [--suggest-threshold PCT] [--out DIR] [--json]`
 
 A bad filter regex or a file that is not JSON exits 2 and writes nothing. The error names the file, never its content.
+A count given as a numeric string (`"12"`) counts as its number, with a `warn` `consumption.numeric_strings` saying
+how many fields were strings. Any other non-number in a count field exits 2 and names the field path.
+
+Filter files are trusted operator input: their patterns are regular expressions run on every namespace
+name. A filter holds at most 200 patterns of at most 256 characters each; above that it exits 2. The caps bound size, not backtracking, so read a customer's filter before you use it.
+`namespaces` groups only Vault's own `deleted namespace "<id>"` names under `deleted namespace`; a real
+namespace such as `deleted_audit/` keeps its own prefix.
 
 ## Reader policy
 
@@ -76,10 +98,11 @@ export VAULT_ADDR=https://localhost:18701
 export VAULT_CACERT=../key_rotation/vault-tls/ca-chain.pem
 vault policy write vault-toolbox-reader policy/vault-toolbox-reader.hcl
 mkdir -p .secrets
-vault token create -policy=vault-toolbox-reader -ttl=24h -field=token > .secrets/reader-token
+(umask 077; vault token create -policy=vault-toolbox-reader -ttl=24h -field=token > .secrets/reader-token)
+chmod 600 .secrets/reader-token
 ```
 
-`.secrets/` is never committed.
+Keep the token file readable by you only (`chmod 600`). `.secrets/` is never committed.
 
 ## make live
 
@@ -95,11 +118,58 @@ line per step with its exit code. Exit: 2 usage error, 1 data mismatch, else 0.
 
 ## vtbx serve
 
-Local read-only HTTP API on `127.0.0.1:18860`, plus the built UI from `ui/.output/public` when it
-exists (otherwise `GET /` says `UI not built: run make ui-build`). Targets come from the targets
-file. Save is the only write: `POST /api/saved` stores a cached run under `reports/saved/<label>/`.
-Routes, errors and Save rules: `docs/api.md`.
+```sh
+make ui-build
+make serve ARGS="--targets config/targets.json"
+```
 
-`make ui-dev` is for UI development only: it starts serve with `--dev-ui-port 18861`, which lets
-the Nuxt dev server on 18861 proxy `/api` with the browser's own Host and Origin. Use `make serve`
-otherwise.
+A local read-only HTTP API on `127.0.0.1` plus the built UI from `ui/.output/public` (without a
+build, `GET /` says `UI not built: run make ui-build`). It binds loopback only. Stop it with Ctrl-C.
+
+Flags:
+
+- `--port N`: listen port, default `18860`. A port in use exits 2.
+- `--targets FILE`: targets file, default `config/targets.json` (relative to the repo root; a given path is relative to the current directory).
+- `--dev-ui-port N`: for `make ui-dev` only. Also accepts Host and Origin from the Nuxt dev server
+  on that port, so it can proxy `/api`. Use plain `make serve` otherwise.
+
+Trust boundary: the API has no authentication. The Host and Origin guard stops other browser
+origins, but not another local user or local process on the same machine, so run `vtbx serve` only
+on a single-user machine, never on a shared jump host.
+
+### Targets file
+
+```json
+{ "targets": [
+  { "id": "key_rotation", "label": "key_rotation",
+    "addrs": ["https://localhost:18701", "https://localhost:18700"],
+    "ca_cert": "../key_rotation/vault-tls/ca-chain.pem",
+    "token_file": ".secrets/reader-token" }
+] }
+```
+
+- `id`: required, unique, `^[a-z0-9_-]+$`.
+- `label`: shown in the UI; defaults to `id`.
+- `addrs`: required, a non-empty list of node addresses (same rules as `--addr`).
+- `ca_cert`: CA file for `https` addresses.
+- `token_file`: required. `ca_cert` and `token_file` are relative to the repo root.
+
+A bad file stops serve with exit 2 and names the problem. A token file that is missing or empty
+shows as `token missing` in the UI: Health still runs the checks that need no token, Clients is
+disabled for that target. The server checks only that the file exists, is not empty and whether
+group or others can read it (`token_file_open`); it reads the token per run and never returns it.
+
+### Save
+
+Save is the only write. It stores the server's copy of a run under `reports/saved/<label>/`:
+the report JSON plus its Markdown, and CSV files where the instrument has tables (doctor has none;
+a Clients run also writes its activity export as `<base>-activity.json`).
+Uploaded consumption exports are never written. A label is 1 to 64 letters, digits, spaces, dots,
+dashes or underscores; spaces become `_`. A label folder that is a symlink is refused. Saving the
+same run to the same label again overwrites it; a different run saved in the same second keeps
+both. The Saved screen lists and opens these reports, read-only.
+
+Uploads: each export (and the filter) may be up to 32 MiB; the UI refuses a bigger file before
+reading it. A diff sends both exports in one request, capped at 65 MiB (two 32 MiB exports plus the wrapper).
+
+Routes, error bodies and the full Save and path rules: `docs/api.md`.

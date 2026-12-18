@@ -60,3 +60,6 @@ export function makeReport(
 export function exitCode(report: Report): 0 | 1 {
   return report.findings.some((f) => f.severity === 'fail') ? 1 : 0;
 }
+
+// "1 client", "2 clients": every count in finding text goes through this.
+export const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;

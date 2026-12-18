@@ -80,19 +80,50 @@ Fixed after the first live run, each test-first:
 - Under a filter the `consumption.total` finding states the reported and the filtered count; the entitlement still uses the reported total.
 - Threshold compare uses integers; output escaping (terminal control characters, Markdown backslash, CSV formula prefixes); dead `emit` removed.
 
-## Parked for the serve phase
+## Parked list (rewritten after the final fix wave, 2026-12-18)
 
-From the final review's can-wait list. Do the first two before `vtbx serve` exists.
+Each bullet below was re-read in the code or re-run on 2026-12-18 after the fix wave, unless it says
+"not re-checked".
 
-- Cap the size of a Vault response body (client reads it whole today).
-- Give unexpected exceptions their own exit code and no stack; today they exit 1, which the contract reserves for a `fail` finding.
-- Config: an address with a path prefix loses the prefix; `ftp:` gets a generic error; `[::1]` is rejected as non-loopback.
-- Doctor: a node answering 307 or 403 on health can be picked as a cluster's check target when no node is active; seal-status non-200 shows as "HTTP n"; `--top` and `--csv-locale` are ignored.
-- Consumption: numeric strings count as 0; the old schema is not run through `countClients` in tests; entitlement evidence lacks the status; an empty `source` string is kept; `deleted*` also matches `deletedfoo/` (as the brief asked).
-- Clients: the InputError branch always says "no by_namespace".
-- Live harness: `live.sh` treats any exit other than 2 as data; "not comparable" exits 1 like a mismatch; no CLI-level test for that exit; `scripts/same-data.ts` echoes the parser message for its own report files.
-- Tests: no CLI tests for unreachable, `--timeout` or the no-token wiring; the 429 and body-stall tests would not catch the old code; fake-vault timers are not cancelled; one mkdtemp folder is not removed; the diff CSV test checks only the namespace cell.
-- Cosmetics: help grep misses digits and hyphens; VERSION parse is untyped; unused `more` test parameter; `clusterWide` return type; `any` in `consumption()`; usage line indent; a leftover test title.
+Done:
+
+- Vault response body cap: 16 MiB, "response too large (over 16 MiB)" (`src/vault/client.ts`, `MAX_BODY`).
+- Unexpected exceptions: exit 3 with `unexpected error: <message>` on stderr, no stack (`src/cli.ts`).
+- `VERSION` is typed `string` (`src/contract.ts`).
+- Usage lines are aligned under `usage: ` (`src/cli.ts`).
+- `clusterWide` no longer exists (`src/instruments/doctor.ts`): no longer relevant.
+- An address keeps its path prefix; two prefixed addresses on one host stay two nodes (`client.ts`, `config.ts`; tests in `client.test.ts`, `config.test.ts`).
+- `doctor --top` and `--csv-locale` (and any flag a command does not read) are a usage error, exit 2 (`cli.ts` `FLAGS`; `cli.test.ts`).
+- Numeric strings in count fields count as numbers with a `warn`; other non-numbers are an input error naming the field path (`normalize.ts`; `run-inputs.test.ts`).
+- The empty `source` string: an empty `export_name` now falls back to `upload` (`runs.ts`).
+- `deleted*` no longer matches `deletedfoo/`: only `deleted namespace ...` joins the `deleted namespace` group (`consumption.ts`; `consumption-diff.test.ts`).
+- The clients unexpected-answer branch now says what the parser said (`clients.ts`).
+- `as any` in `src/app/run.ts` (2) and `any` in `src/api/targets.ts` (2): replaced with real types.
+- The unused `more` parameter in `test/doctor.test.ts`: removed.
+- Test temp folders: every test file removes its folders (`after` or `finally`); a full `npm test` leaves 0 new `vtbx-*` folders in `$TMPDIR` (counted before and after).
+
+Still open:
+
+- Config (`src/config.ts`): `ftp:` gets the generic http error; `[::1]` is rejected as non-loopback.
+- Doctor (`src/instruments/doctor.ts`): a node answering 307 or 403 on health becomes its own group and the check target of that group; a non-200 seal-status shows as "HTTP n".
+- Consumption: the old schema is normalized in tests (`consumption-count.test.ts`) but not run through `countClients`; the entitlement finding's evidence has `limit`, `value`, `by` but not the status.
+- Live harness (`scripts/live.sh`, `scripts/same-data.ts`): any exit other than 2 counts as data; "not comparable" exits 1 like a mismatch; no CLI-level test for that exit.
+- Tests: no CLI tests for unreachable, `--timeout` or the no-token wiring in `test/cli.test.ts`; fake-vault delayed answers keep their timers after `close()`; the diff CSV test in `test/render.test.ts` checks only the namespace cell.
+- Tests, not re-proven red: the 429 retry test (`test/client.test.ts`) cannot fail against the old code, because `retryable` already had 429 in ccf8d22; the body-stall test was not re-checked against the old code.
+- Cosmetics: `make help` matches hyphens but not digits (no target has digits); `Record<string, any>` twice in `src/cli.ts` (`consumption`, `output`) and in `doctor.ts`/`clients.ts` body helpers; the `fixN:` title prefixes in `test/doctor.test.ts` (most likely the "leftover test title"; not re-checked against the original note).
+
+## Final fix wave (2026-12-18)
+
+From the final review (Important 1 to 4, Minor 5 to 14) and the ponytail audit (1 to 15). Each test-first where there was behaviour.
+
+- Save: refuses a label folder that is a symlink or resolves outside `reports/saved/` (400, nothing written or deleted); a case-only clash names the existing label; a different run in the same second gets `_<run id 8>`; the activity export is saved as `<base>-activity.json`; the list parses only saved report names and skips unreadable folders.
+- Clients: `target.start`/`end` is the window Vault answered, `requested_start`/`requested_end` what was asked; `info` `clients.window` when they differ. The activity call has a 120 s timeout and is not resent on timeout.
+- Consumption: `warn` `consumption.month_over_total`; `warn` `consumption.numeric_strings`; signed percentage in the diff finding; filter caps (200 patterns, 256 characters); `loadFilter` removed (callers use `readFilter`).
+- Doctor: licence, mounts and auths run at once per cluster, clusters at once; `data.checks` key order stays fixed.
+- Token file: `info` `<instrument>.token_file_mode` with `chmod 600 <path>`; `/api/targets` sets `token_file_open`; TokenFix and usage.md mint with `umask 077`.
+- API: body cap 65 MiB (early 413 from `Content-Length`), 32 MiB per document (400 naming the field), a dropped upload ends without a stack, run cache also capped at 256 MiB.
+- CSV formula guard covers a leading tab and carriage return.
+- UI: the drop zone refuses a file over 32 MiB before reading it; TargetPicker and TokenFix colours from tokens; warn and fail pills get an opaque base under their tint (axe found 4.4:1 on a warn row at 390 after the TokenFix grew a line); UI tests read `test/fixtures/` (the four copies in `ui/tests/fixtures/` are gone).
 
 ## Serve: save and static UI (2026-12-18)
 
@@ -101,3 +132,31 @@ From the final review's can-wait list. Do the first two before `vtbx serve` exis
 - Responses carry `content-length`; static answers use `ApiResponse.body`.
 - Tests: `test/api-saved.test.ts`; the run-cache eviction test now downloads one of run b's own files.
 - The URL parser folds `/%2e%2e/` before routing, so such a path reaches the SPA fallback and cannot leave `uiDir`.
+
+## Phase 2: vtbx serve and the UI (2026-12-18)
+
+Status: built. Tasks 1 to 8 reviewed; Task 9 visual pass and docs done; live proof below.
+
+- `vtbx serve` (`src/api/`): read-only API on `127.0.0.1:18860`, targets from `config/targets.json`, Host and Origin guard, run cache of 20, Save under `reports/saved/<label>/`. Routes: `docs/api.md`.
+- UI (`ui/`): Nuxt 4 SPA in Vault daylight glass, served by `vtbx serve`. Screens Health, Clients, Consumption and Saved. Contract: `ui/DESIGN.md`.
+- Visual pass (Task 9): one batch at 1440x900 and 390x844 in `ui/test-results/screens/`, one fix pass, one confirming round. Fixed: Remove sits on the drop zone's edge in every mode; the diff hero signs the percentage; the topbar wraps its controls on phones instead of cutting the title; Saved links use action blue; exports notice and Save dialog copy.
+- Version 0.2.0 (`package.json`, read by `src/contract.ts`).
+- Checks: `make ui-test` (typecheck, build, Playwright and axe on every screen) and `make verify`.
+
+## Live proof (phase 2)
+
+2026-12-18 21:15 UTC, `make ui-build && make serve` (0.2.0), headless Chromium at 1440x900 and 390x844,
+target `key_rotation` from `config/targets.json` with the 24 h reader token.
+
+- Health: "key_rotation is healthy. 2 clusters, 2 nodes." 0 fail, 0 warn, 7 info, 12 ok.
+  `https://localhost:18701` active, 2.0.4 Enterprise, transit seal; `https://localhost:18700` active,
+  2.0.4, Shamir; clock skew 0 s on both.
+- Clients, default window (2025-12-01 to 2026-11-30): "No client activity in this window." with the
+  current-month reason. Expected: the reader token is this month's only client.
+- Clients, This month (2026-12-01 to 2026-12-18): "1 client", 0 entity, 1 non-entity, all in `root`
+  on `auth/token/`. That client is the toolbox's own reader token.
+- Seen live: the month table listed 2026-06 to 2026-12 for a one-month window, and 2026-12 showed
+  3 clients against a window total of 1. Fixed in the final fix wave: the report window is now the one
+  Vault answered (`clients.window` names both) and the month above the total is a `warn`. Not re-run live.
+- Screenshots: `ui/test-results/live/` (git-ignored).
+

@@ -4,27 +4,42 @@ import { runClientsCommand, runConsumptionCount, runConsumptionDiff, runConsumpt
 import type { CommandResult, Input } from '../app/run.ts';
 import { ApiError } from './router.ts';
 import type { ApiResponse, Router } from './router.ts';
-import { targetEnv, tokenState } from './targets.ts';
+import { shownTokenPath, targetEnv, tokenState } from './targets.ts';
 import type { Target } from './targets.ts';
 import type { ApiContext } from './router.ts';
 
 const KEEP = 20;
+const KEEP_BYTES = 256 * 1024 * 1024;
+const MAX_DOC = 32 * 1024 * 1024;
+const MAX_DOC_TEXT = '32 MiB';
 
-// Map insertion order is the eviction order.
+const sizeOf = (r: CommandResult): number => Object.values(r.files).reduce((t, f) => t + Buffer.byteLength(f), 0);
+
+// Map insertion order is the eviction order: oldest first, by count and by the bytes of the rendered files.
+// The newest run always stays, even alone over the byte budget.
 export class RunCache {
-  #runs = new Map<string, CommandResult>();
-  get(id: string): CommandResult | undefined { return this.#runs.get(id); }
+  #runs = new Map<string, { r: CommandResult; bytes: number }>();
+  #bytes = 0;
+  #maxBytes: number;
+  constructor(maxBytes = KEEP_BYTES) { this.#maxBytes = maxBytes; }
+  get(id: string): CommandResult | undefined { return this.#runs.get(id)?.r; }
   put(r: CommandResult): string {
     const id = randomBytes(16).toString('hex');
-    this.#runs.set(id, r);
-    if (this.#runs.size > KEEP) this.#runs.delete(this.#runs.keys().next().value!);
+    const bytes = sizeOf(r);
+    this.#runs.set(id, { r, bytes });
+    this.#bytes += bytes;
+    while (this.#runs.size > 1 && (this.#runs.size > KEEP || this.#bytes > this.#maxBytes)) {
+      const [old, e] = this.#runs.entries().next().value!;
+      this.#runs.delete(old);
+      this.#bytes -= e.bytes;
+    }
     return id;
   }
 }
 
 const TYPES: Record<string, string> = { '.json': 'application/json', '.md': 'text/markdown; charset=utf-8', '.csv': 'text/csv; charset=utf-8' };
 
-function obj(body: unknown): Record<string, unknown> {
+export function obj(body: unknown): Record<string, unknown> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new UsageError('body must be a JSON object');
   return body as Record<string, unknown>;
 }
@@ -41,11 +56,16 @@ function num(b: Record<string, unknown>, k: string, min: number): number | undef
   }
   return v;
 }
+// Per document, so two exports fit one diff body. Measured on the parsed value, compact JSON.
+function capped(b: Record<string, unknown>, k: string, max = MAX_DOC, text = MAX_DOC_TEXT): unknown {
+  if (Buffer.byteLength(JSON.stringify(b[k]) ?? '') > max) throw new UsageError(`${k} is larger than ${text}`);
+  return b[k];
+}
 function exp(b: Record<string, unknown>, k: string, nameKey: string): Input {
   if (!(k in b)) throw new UsageError(`${k} is required`);
-  return { raw: b[k], name: str(b, nameKey) ?? 'upload' };
+  return { raw: capped(b, k), name: str(b, nameKey) || 'upload' };
 }
-const filter = (b: Record<string, unknown>): Input | undefined => (b.filter === undefined ? undefined : { raw: b.filter, name: 'filter' });
+const filter = (b: Record<string, unknown>): Input | undefined => (b.filter === undefined ? undefined : { raw: capped(b, 'filter', 1024 * 1024, '1 MiB'), name: 'filter' });
 
 function target(b: Record<string, unknown>, ctx: ApiContext): Target {
   const id = str(b, 'target');
@@ -63,7 +83,7 @@ export function register(r: Router, cache: RunCache): void {
 
   r.route('POST', '/api/run/doctor', async ({ body, ctx }) => {
     const t = target(obj(body), ctx);
-    return done(await runDoctorCommand({ env: targetEnv(t, ctx.root), now: ctx.now() }));
+    return done(await runDoctorCommand({ env: targetEnv(t, ctx.root), tokenPath: shownTokenPath(t, ctx.root), now: ctx.now() }));
   });
   r.route('POST', '/api/run/clients', async ({ body, ctx }) => {
     const b = obj(body);
@@ -72,7 +92,7 @@ export function register(r: Router, cache: RunCache): void {
     if (addr !== undefined && !t.addrs.includes(addr)) throw new UsageError(`${t.id}: addr is not one of the target's addrs`);
     if (tokenState(t, ctx.root) === 'missing') throw new UsageError(`${t.id}: token file ${t.token_file} is missing or empty`);
     return done(await runClientsCommand({
-      ...base, env: targetEnv(t, ctx.root), addr: [addr ?? t.addrs[0]], start: str(b, 'start'), end: str(b, 'end'),
+      ...base, env: targetEnv(t, ctx.root), tokenPath: shownTokenPath(t, ctx.root), addr: [addr ?? t.addrs[0]], start: str(b, 'start'), end: str(b, 'end'),
       filter: filter(b), entitlement: num(b, 'entitlement', 1), now: ctx.now(),
     }));
   });

@@ -38,9 +38,12 @@ export class VaultClient {
 
   async get(
     path: string,
-    opts: { auth?: boolean; query?: Record<string, string> } = {},
+    // timeoutMs overrides the configured timeout; retryTimeout false stops a timed-out call from being sent again.
+    opts: { auth?: boolean; query?: Record<string, string>; timeoutMs?: number; retryTimeout?: boolean } = {},
   ): Promise<VaultReply> {
-    const url = new URL(path, this.addr);
+    // Appended, not resolved: an address behind a proxy keeps its path prefix (https://gw/vault + /v1/...).
+    const url = new URL(this.addr.replace(/\/+$/, '') + path);
+    const timeoutMs = opts.timeoutMs ?? this.cfg.timeoutMs;
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, v);
     const headers: Record<string, string> = {};
     if (opts.auth !== false && this.cfg.token) headers['X-Vault-Token'] = this.cfg.token;
@@ -50,7 +53,7 @@ export class VaultClient {
     for (let attempt = 0; attempt <= this.cfg.retries; attempt++) {
       if (attempt > 0) await sleep(200 * 2 ** (attempt - 1));
       const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), this.cfg.timeoutMs);
+      const timer = setTimeout(() => ac.abort(), timeoutMs);
       const signal = ac.signal;
       try {
         const reply = await this.once(url, headers, signal);
@@ -60,8 +63,9 @@ export class VaultClient {
         if (e instanceof TooLarge) throw new VaultUnreachable(this.addr, 'response too large (over 16 MiB)');
         // Node error messages carry no request headers, so no token can leak here.
         reason = signal.aborted
-          ? `timeout after ${this.cfg.timeoutMs} ms`
+          ? `timeout after ${timeoutMs} ms`
           : String((e as { code?: string }).code ?? 'network error');
+        if (signal.aborted && opts.retryTimeout === false) break;
       } finally {
         clearTimeout(timer);
       }

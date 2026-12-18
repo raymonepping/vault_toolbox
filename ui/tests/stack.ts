@@ -80,7 +80,7 @@ const vaults = [c1a, c1b, c2, slow]
 const root = STACK_ROOT
 rmSync(root, { recursive: true, force: true })
 mkdirSync(root, { recursive: true })
-writeFileSync(join(root, 'reader-token'), 'hvs.FAKEstackFAKEstackFAKEstack\n')
+writeFileSync(join(root, 'reader-token'), 'hvs.FAKEstackFAKEstackFAKEstack\n', { mode: 0o600 })
 const targets = [
   { id: 'harbor', label: 'harbor_lab', addrs: [c1a.addr, c1b.addr, c2.addr], token_file: 'reader-token' },
   // Ports 1 and 2 refuse connections at once: the run fails fast with unreachable findings.

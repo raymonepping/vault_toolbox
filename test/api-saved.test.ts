@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -44,7 +44,10 @@ before(async () => {
   srv = await startServer({ port: 0, root, targetsPath: 'targets.json', uiDir, now: () => NOW });
   bare = await startServer({ port: 0, root, targetsPath: 'targets.json', now: () => NOW });
 });
-after(async () => { await srv.close(); await bare.close(); await v.close(); });
+after(async () => {
+  await srv.close(); await bare.close(); await v.close();
+  for (const d of [root, outside]) rmSync(d, { recursive: true, force: true });
+});
 
 const post = (path: string, body: unknown) => call(srv.url, 'POST', path, { body });
 const save = async (run: string, label: string, args: object = { target: 'lab' }) => {
@@ -54,7 +57,7 @@ const save = async (run: string, label: string, args: object = { target: 'lab' }
 };
 
 describe('save', () => {
-  test('a doctor run writes json, md and csv under reports/saved/<label>/ and lists it', async () => {
+  test('a doctor run writes json and md (doctor has no csv) under reports/saved/<label>/ and lists it', async () => {
     const s = await save('/api/run/doctor', 'My Lab');
     assert.equal(s.status, 200, s.text);
     assert.equal(s.json.path, `My_Lab/doctor-${STAMP}.json`);
@@ -74,9 +77,63 @@ describe('save', () => {
     const s = await save('/api/run/clients', 'cl', { target: 'lab', start: '2025-12-01', end: '2026-11-30' });
     assert.equal(s.status, 200, s.text);
     const names = readdirSync(join(saved, 'cl'));
-    assert.ok(names.some((n) => n.startsWith('activity-') && n.endsWith('.json')), names.join());
+    assert.ok(names.includes(`clients-${STAMP}-activity.json`), names.join());
     assert.ok(names.some((n) => n.startsWith('clients-') && n.endsWith('.csv')), names.join());
     assert.ok(!names.some((n) => n.startsWith('.')), 'no temp files left');
+  });
+
+  test('two clients runs of the same window in one label keep separate activity exports', async () => {
+    const a = await save('/api/run/clients', 'cl2', { target: 'lab', start: '2025-12-01', end: '2026-11-30' });
+    const b = await save('/api/run/clients', 'cl2', { target: 'lab', start: '2025-12-01', end: '2026-11-30', entitlement: 5 });
+    assert.equal(a.status, 200, a.text);
+    assert.equal(b.status, 200, b.text);
+    assert.notEqual(a.json.path, b.json.path);
+    const acts = readdirSync(join(saved, 'cl2')).filter((n) => n.endsWith('-activity.json'));
+    assert.equal(acts.length, 2, acts.join());
+  });
+
+  test('a second, different run in the same second gets a run id suffix and the first stays; the same run overwrites itself', async () => {
+    const r1 = await post('/api/run/consumption/count', { export: ACT });
+    const r2 = await post('/api/run/consumption/count', { export: fx('activity-2025.json') });
+    const s1 = await post('/api/saved', { label: 'same', run_id: r1.json.run_id });
+    const s2 = await post('/api/saved', { label: 'same', run_id: r2.json.run_id });
+    assert.equal(s1.json.path, `same/consumption.count-${STAMP}.json`);
+    assert.equal(s2.json.path, `same/consumption.count-${STAMP}_${r2.json.run_id.slice(0, 8)}.json`);
+    assert.equal(JSON.parse(readFileSync(join(saved, s1.json.path), 'utf8')).target.source, 'upload');
+    assert.deepEqual(JSON.parse(readFileSync(join(saved, s1.json.path), 'utf8')).data, r1.json.report.data);
+    assert.deepEqual(JSON.parse(readFileSync(join(saved, s2.json.path), 'utf8')).data, r2.json.report.data);
+    for (const [r, s] of [[r1, s1], [r2, s2]] as const) assert.equal((await post('/api/saved', { label: 'same', run_id: r.json.run_id })).json.path, s.json.path);
+    const names = readdirSync(join(saved, 'same'));
+    assert.equal(names.filter((n) => n.endsWith('.json')).length, 2, names.join());
+    assert.equal(names.filter((n) => n.endsWith('.csv')).length, 6, names.join());
+    const l = (await call(srv.url, 'GET', '/api/saved')).json.saved.filter((e: any) => e.label === 'same');
+    assert.equal(l.length, 2);
+  });
+
+  test('a label folder that is a symlink out of reports/saved is 400; nothing is written or deleted outside', async () => {
+    const out = mkdtempSync(join(root, 'out-'));
+    writeFileSync(join(out, `doctor-${STAMP}.md`), 'keep me');
+    writeFileSync(join(out, `doctor-${STAMP}-x.csv`), 'keep me');
+    symlinkSync(out, join(saved, 'lnk2'));
+    const before = readdirSync(out).sort();
+    const r = await post('/api/run/doctor', { target: 'lab' });
+    const s = await post('/api/saved', { label: 'lnk2', run_id: r.json.run_id });
+    assert.equal(s.status, 400);
+    assert.match(s.json.error.message, /lnk2 is a link/);
+    assert.deepEqual(readdirSync(out).sort(), before);
+    assert.equal(readFileSync(join(out, `doctor-${STAMP}.md`), 'utf8'), 'keep me');
+    symlinkSync(join(root, 'nowhere'), join(saved, 'dangling'));
+    assert.equal((await post('/api/saved', { label: 'dangling', run_id: r.json.run_id })).status, 400);
+    assert.ok(!existsSync(join(root, 'nowhere')));
+  });
+
+  test('a label that differs only in case from an existing one is 400 and names the existing label', async (t) => {
+    mkdirSync(join(saved, 'caseclash'), { recursive: true });
+    if (!existsSync(join(saved, 'CASECLASH'))) return t.skip('case-sensitive disk');
+    const r = await post('/api/run/doctor', { target: 'lab' });
+    const s = await post('/api/saved', { label: 'CASECLASH', run_id: r.json.run_id });
+    assert.equal(s.status, 400);
+    assert.match(s.json.error.message, /existing label caseclash in another case: use caseclash/);
   });
 
   test('a consumption count run never writes the uploaded export', async () => {
@@ -114,8 +171,12 @@ describe('save', () => {
 describe('saved reads', () => {
   test('GET /api/saved/<path> returns the report; the list is newest first and skips non-reports', async () => {
     const s = await save('/api/run/consumption/count', 'rd', { export: ACT });
+    const report = readFileSync(join(saved, s.json.path), 'utf8');
     writeFileSync(join(saved, 'rd', 'junk.json'), '{"a":1}');
     writeFileSync(join(saved, 'rd', 'broken.json'), '{nope');
+    writeFileSync(join(saved, 'rd', `doctor-${STAMP}.json`), '{nope');
+    // A report-shaped file under a name that is not a saved report name is never parsed nor listed.
+    writeFileSync(join(saved, 'rd', `consumption.count-${STAMP}-activity.json`), report);
     writeFileSync(join(saved, 'loose.json'), '{}');
     const r = await call(srv.url, 'GET', `/api/saved/${s.json.path}`);
     assert.equal(r.status, 200);
@@ -123,7 +184,7 @@ describe('saved reads', () => {
     assert.match(String(r.headers['content-type']), /^application\/json/);
     const l = (await call(srv.url, 'GET', '/api/saved')).json.saved;
     assert.ok(l.length >= 2);
-    assert.ok(!l.some((e: any) => /junk|broken|loose/.test(e.path)));
+    assert.ok(!l.some((e: any) => /junk|broken|loose|activity|rd\/doctor/.test(e.path)), JSON.stringify(l));
     const t = l.map((e: any) => e.generated_at);
     assert.deepEqual(t, [...t].sort().reverse());
   });
@@ -136,6 +197,20 @@ describe('saved reads', () => {
       assert.equal(r.status, 404, `${p} -> ${r.status}`);
     }
     assert.ok(!(await call(srv.url, 'GET', '/api/saved')).json.saved.some((e: any) => e.path.startsWith('lnk')));
+  });
+
+  test('an unreadable label folder is skipped; the list still answers', { skip: process.getuid?.() === 0 }, async () => {
+    mkdirSync(join(saved, 'locked'));
+    writeFileSync(join(saved, 'locked', `doctor-${STAMP}.json`), JSON.stringify({ tool: 'vault_toolbox', kind: 'doctor', generated_at: NOW.toISOString() }));
+    chmodSync(join(saved, 'locked'), 0o000);
+    try {
+      const l = await call(srv.url, 'GET', '/api/saved');
+      assert.equal(l.status, 200);
+      assert.ok(!l.json.saved.some((e: any) => e.label === 'locked'));
+      assert.ok(l.json.saved.length > 0);
+    } finally {
+      chmodSync(join(saved, 'locked'), 0o700);
+    }
   });
 });
 

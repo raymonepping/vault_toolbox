@@ -32,7 +32,7 @@ const node = (over: Record<string, unknown> = {}, status = 200, extra: Routes = 
   ...extra,
 });
 
-async function run(nodes: Routes[], ...more: Array<() => Promise<unknown>>) {
+async function run(nodes: Routes[]) {
   const vs = await Promise.all(nodes.map((r) => startFakeVault(r)));
   try {
     const report = await runDoctor(vs.map((v) => new VaultClient(v.addr, cfg)), { now: NOW });
@@ -182,6 +182,22 @@ test('a hanging node yields one unreachable fail; the other node still reports',
     await slow.close();
     await good.close();
   }
+});
+
+test('two clusters that hang after the token check run at the same time, not one after another', async () => {
+  const hang = { status: 200, body: { data: {} }, delayMs: 1500 };
+  const starts: number[] = [];
+  const slow: Routes = { '/v1/sys/mounts': () => (starts.push(Date.now()), hang), '/v1/sys/auth': () => hang, '/v1/sys/license/status': () => hang };
+  const { report, vs } = await run([node({ cluster_name: 'c1' }, 200, slow), node({ cluster_name: 'c2' }, 200, slow)]);
+  // Overlap, not wall time: sequential clusters would start the second mounts call a full 300 ms timeout later.
+  assert.equal(starts.length, 2);
+  assert.ok(Math.abs(starts[0]! - starts[1]!) < 150, `starts ${starts.join()}`);
+  for (const v of vs) {
+    for (const id of ['license', 'mounts', 'auths']) assert.equal(find(report.findings, id, v.addr)?.severity, 'fail', `${id} ${v.addr}`);
+  }
+  const checks = (report.data as { checks: Array<Record<string, unknown>> }).checks;
+  assert.deepEqual(checks.map((c) => Object.keys(c)), [['from', 'cluster', 'token'], ['from', 'cluster', 'token']]);
+  assert.deepEqual(checks.map((c) => c.from), vs.map((v) => v.addr).sort());
 });
 
 test('renderHuman: symbols, hint line, summary; colour only when asked', () => {

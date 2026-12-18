@@ -1,11 +1,14 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, UsageError } from '../src/config.ts';
 
 const base = { VAULT_ADDR: 'http://127.0.0.1:8200' };
+const ROOT = mkdtempSync(join(tmpdir(), 'vtbx-config-'));
+after(() => rmSync(ROOT, { recursive: true, force: true }));
+const mk = (): string => mkdtempSync(join(ROOT, 'd-'));
 
 test('VAULT_SKIP_VERIFY truthy is a usage error', () => {
   assert.throws(() => loadConfig({ ...base, VAULT_SKIP_VERIFY: 'true' }, {}), UsageError);
@@ -13,7 +16,7 @@ test('VAULT_SKIP_VERIFY truthy is a usage error', () => {
 
 test('https without VAULT_CACERT is a usage error', () => {
   assert.throws(() => loadConfig({ VAULT_ADDR: 'https://vault.example:8200' }, {}), UsageError);
-  const ca = join(mkdtempSync(join(tmpdir(), 'vtbx-')), 'ca.pem');
+  const ca = join(mk(), 'ca.pem');
   writeFileSync(ca, 'not-a-real-cert');
   const c = loadConfig({ VAULT_ADDR: 'https://vault.example:8200', VAULT_CACERT: ca }, {});
   assert.equal(c.caCert, ca);
@@ -25,7 +28,7 @@ test('http only for loopback', () => {
 });
 
 test('VAULT_TOKEN_FILE is read and trimmed, and wins over VAULT_TOKEN', () => {
-  const f = join(mkdtempSync(join(tmpdir(), 'vtbx-')), 'tok');
+  const f = join(mk(), 'tok');
   writeFileSync(f, 'test-token-not-real\n');
   const c = loadConfig({ ...base, VAULT_TOKEN_FILE: f, VAULT_TOKEN: 'other-not-real' }, {});
   assert.equal(c.token, 'test-token-not-real');
@@ -65,7 +68,7 @@ test('missing VAULT_CACERT file is a usage error naming the path', () => {
 });
 
 test('empty or whitespace-only VAULT_TOKEN_FILE is a usage error naming the file', () => {
-  const f = join(mkdtempSync(join(tmpdir(), 'vtbx-')), 'tok');
+  const f = join(mk(), 'tok');
   writeFileSync(f, ' \n');
   assert.throws(
     () => loadConfig({ ...base, VAULT_TOKEN_FILE: f }, {}),
@@ -75,7 +78,7 @@ test('empty or whitespace-only VAULT_TOKEN_FILE is a usage error naming the file
 
 test('token with whitespace or control characters is rejected without echoing it', () => {
   for (const bad of ['test-token not-real', 'test-token\u0007-not-real', 'test-token\r\nX-Evil: 1']) {
-    const f = join(mkdtempSync(join(tmpdir(), 'vtbx-')), 'tok');
+    const f = join(mk(), 'tok');
     writeFileSync(f, bad + '\n');
     for (const env of [{ ...base, VAULT_TOKEN: bad }, { ...base, VAULT_TOKEN_FILE: f }]) {
       assert.throws(
@@ -87,7 +90,7 @@ test('token with whitespace or control characters is rejected without echoing it
 });
 
 test('VAULT_CACERT that is a directory is a usage error naming the path', () => {
-  const d = mkdtempSync(join(tmpdir(), 'vtbx-'));
+  const d = mk();
   assert.throws(() => loadConfig({ VAULT_ADDR: 'https://vault.example:8200', VAULT_CACERT: d }, {}),
     (e: Error) => e instanceof UsageError && e.message.includes(d));
 });
@@ -95,4 +98,19 @@ test('VAULT_CACERT that is a directory is a usage error naming the path', () => 
 test('duplicate addresses are dropped, first occurrence kept', () => {
   const c = loadConfig({}, { addr: ['http://127.0.0.1:8200', 'http://127.0.0.1:8201', 'http://127.0.0.1:8200/'] });
   assert.deepEqual(c.addrs, ['http://127.0.0.1:8200', 'http://127.0.0.1:8201']);
+});
+
+test('addresses with a path prefix on one host stay distinct; a trailing slash is still the same node', () => {
+  const c = loadConfig({}, { addr: ['http://127.0.0.1:8200/a', 'http://127.0.0.1:8200/b', 'http://127.0.0.1:8200/a/'] });
+  assert.deepEqual(c.addrs, ['http://127.0.0.1:8200/a', 'http://127.0.0.1:8200/b']);
+});
+
+test('a token file readable by group or others sets tokenFileOpen; mode 600 does not', () => {
+  const f = join(mk(), 'tok');
+  writeFileSync(f, 'test-token-not-real\n');
+  chmodSync(f, 0o644);
+  assert.equal(loadConfig({ ...base, VAULT_TOKEN_FILE: f }, {}).tokenFileOpen, true);
+  chmodSync(f, 0o600);
+  assert.equal(loadConfig({ ...base, VAULT_TOKEN_FILE: f }, {}).tokenFileOpen, undefined);
+  assert.equal(loadConfig({ ...base, VAULT_TOKEN: 'test-token-not-real' }, {}).tokenFileOpen, undefined);
 });

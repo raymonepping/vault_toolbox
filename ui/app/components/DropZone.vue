@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FileJson, X } from '@lucide/vue'
 
-// One JSON file, read in the browser and kept in memory. A file that does not parse is refused here
+// One JSON file, read in the browser and kept in memory. A file over 32 MiB or that does not parse is refused here
 // and never sent. The API's verdict on a file is shown by the screen.
 export interface Picked { name: string, data: unknown }
 defineProps<{ label: string, hint: string, disabled?: boolean, optional?: boolean }>()
@@ -12,9 +12,16 @@ const over = ref(false)
 const parseError = ref('')
 const input = ref<HTMLInputElement | null>(null)
 
+// The server caps each document at 32 MiB; refuse a bigger file here, before reading it, so no request is sent.
+const MAX_BYTES = 32 * 1024 * 1024
 async function take(file: File | undefined) {
   parseError.value = ''
   if (!file) return
+  if (file.size > MAX_BYTES) {
+    picked.value = null
+    parseError.value = `${file.name} is larger than 32 MiB.`
+    return
+  }
   try {
     picked.value = { name: file.name, data: JSON.parse(await file.text()) }
   } catch {

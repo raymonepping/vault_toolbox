@@ -130,7 +130,7 @@
       },
       {
         "namespace_id": "d1",
-        "namespace_path": "deleted-ns-7/",
+        "namespace_path": "deleted namespace \"ns7\"",
         "counts": {
           "entity_clients": 2,
           "non_entity_clients": 1,

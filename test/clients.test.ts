@@ -8,7 +8,7 @@ import { runClients } from '../src/instruments/clients.ts';
 import { countClients } from '../src/instruments/consumption.ts';
 import { normalizeActivity } from '../src/activity/normalize.ts';
 import { loadConfig } from '../src/config.ts';
-import { VaultClient } from '../src/vault/client.ts';
+import { VaultClient, VaultUnreachable } from '../src/vault/client.ts';
 import { main } from '../src/cli.ts';
 import { runClientsCommand } from '../src/app/run.ts';
 import { startFakeVault } from './helpers/fake-vault.ts';
@@ -51,17 +51,58 @@ test('report equals countClients plus the config finding; export round-trips', (
     const { report, export: exp } = await runClients(c, opts);
     const doc = normalizeActivity(raw, 'x');
     const want = countClients(doc, { top: 10, now: NOW });
-    assert.deepEqual(report.findings.filter((f) => f.id !== 'clients.activity_log'), want.findings);
+    assert.deepEqual(report.findings.filter((f) => f.id !== 'clients.activity_log' && f.id !== 'clients.window'), want.findings);
     assert.deepEqual(report.data, want.data);
     assert.equal(report.findings.filter((f) => f.id === 'consumption.total').length, 1);
     assert.equal(report.instrument, 'clients');
     assert.equal(report.kind, 'clients');
     assert.ok(report.findings.every((f) => f.subject === 'report'));
-    assert.deepEqual(report.target, { addr: v.addr, start: START, end: END });
+    // The fixture answers for 2026; the target carries that window and keeps the requested one.
+    assert.deepEqual(report.target, { addr: v.addr, start: raw.data.start_time, end: raw.data.end_time, requested_start: START, requested_end: END });
     assert.deepEqual(normalizeActivity(JSON.parse(JSON.stringify(exp)), 'exp'), exp);
     const q = v.calls.find((x) => x.path === ACT.slice(0));
     assert.ok(q);
   }));
+
+test('a wider answered window is the report window, with an info naming both; a month above the total warns', () => {
+  const c = (n: number) => ({ clients: n, entity_clients: 0, non_entity_clients: n, acme_clients: 0, secret_syncs: 0 });
+  const wide = { data: {
+    start_time: '2026-06-01T00:00:00Z', end_time: '2026-12-18T23:59:59Z', total: c(1),
+    by_namespace: [{ namespace_path: '', counts: c(1), mounts: [{ mount_path: 'auth/token/', mount_type: 'token', counts: c(1) }] }],
+    months: [{ timestamp: '2026-06-01T00:00:00Z', counts: null, new_clients: { counts: null } }, { timestamp: '2026-12-01T00:00:00Z', counts: c(3), new_clients: { counts: c(1) } }],
+  } };
+  return withVault({ [CFG]: () => enabled('enable'), [ACT]: () => ({ status: 200, body: wide }) }, async (v, cl) => {
+    const { report } = await runClients(cl, { ...opts, start: '2026-12-01T00:00:00Z', end: '2026-12-18T23:59:59Z' });
+    assert.deepEqual(report.target, { addr: v.addr, start: '2026-06-01T00:00:00Z', end: '2026-12-18T23:59:59Z', requested_start: '2026-12-01T00:00:00Z', requested_end: '2026-12-18T23:59:59Z' });
+    const w = report.findings.find((f) => f.id === 'clients.window')!;
+    assert.equal(w.severity, 'info');
+    assert.equal(w.detail, 'Vault answered for 2026-06-01T00:00:00Z to 2026-12-18T23:59:59Z, not the requested 2026-12-01T00:00:00Z to 2026-12-18T23:59:59Z');
+    const m = report.findings.find((f) => f.id === 'consumption.month_over_total')!;
+    assert.equal(m.severity, 'warn');
+    assert.equal(m.detail, '2026-12 shows 3 clients; the window total is 1.');
+  });
+});
+
+test('the same answered window adds no window finding', () => {
+  const same = { data: { ...raw.data, start_time: START, end_time: END } };
+  return withVault({ [CFG]: () => enabled('enable'), [ACT]: () => ({ status: 200, body: same }) }, async (v, c) => {
+    const { report } = await runClients(c, opts);
+    assert.ok(!report.findings.some((f) => f.id === 'clients.window'));
+    assert.equal(report.target.start, START);
+  });
+});
+
+test('the activity call outlives the short timeout and is sent once', async () => {
+  const v = await startFakeVault({ [CFG]: () => enabled('enable'), [ACT]: () => ({ status: 200, body: raw, delayMs: 400 }) });
+  try {
+    const cfg = loadConfig({ VAULT_TOKEN: TOKEN }, { addr: [v.addr], timeout: '100' });
+    const r = await runClients(new VaultClient(v.addr, cfg), opts);
+    assert.equal(r.report.findings.find((f) => f.id === 'consumption.total')?.evidence.clients, 50);
+    assert.equal(v.calls.filter((x) => x.path === ACT).length, 1);
+  } finally {
+    await v.close();
+  }
+});
 
 test('start_time and end_time are sent as RFC 3339', async () => {
   const urls: string[] = [];
@@ -133,7 +174,7 @@ test('clients --out writes report files and a dated export; token never leaks', 
   const exp = await readFile(join(d, 'activity-2025-12-01_2026-11-30.json'), 'utf8');
   assert.ok(exp.endsWith('}\n'));
   assert.equal(normalizeActivity(JSON.parse(exp), 'e').total.clients, 50);
-  assert.equal(JSON.parse(await readFile(join(d, 'clients.json'), 'utf8')).target.start, START);
+  assert.equal(JSON.parse(await readFile(join(d, 'clients.json'), 'utf8')).target.requested_start, START);
   const all = t.out.join('') + t.err.join('') + exp + (await readFile(join(d, 'clients.json'), 'utf8'));
   assert.equal(all.includes(TOKEN), false);
   assert.ok(v.calls.every((c) => c.token === TOKEN));
@@ -188,3 +229,11 @@ test('runClientsCommand: filter { raw, name } equals the same filter from a file
     assert.deepEqual(m.report, f.report);
     assert.ok(m.report.findings.length > 0);
   }));
+
+test('a failed run with an entitlement has no entitlement verdict and no total', async () => {
+  const down = { addr: 'http://x', get: async () => { throw new VaultUnreachable('http://x', 'refused'); } } as unknown as VaultClient;
+  const { report } = await runClients(down, { ...opts, entitlement: 1000 });
+  assert.ok(report.findings.some((f) => f.severity === 'fail'));
+  assert.ok(!report.findings.some((f) => f.id === 'consumption.entitlement' || f.id === 'consumption.total'));
+  assert.equal((report.data as Record<string, unknown>).entitlement, undefined);
+});

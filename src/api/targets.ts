@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { UsageError } from '../config.ts';
+import { homedir } from 'node:os';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isOpenMode, UsageError } from '../config.ts';
 
 export interface Target {
   id: string;
@@ -12,25 +13,38 @@ export interface Target {
 
 export function loadTargets(path: string, root: string): Target[] {
   const bad = (m: string): never => { throw new UsageError(`${path}: ${m}`); };
-  let doc: any;
+  let doc: unknown;
   try {
     doc = JSON.parse(readFileSync(resolve(root, path), 'utf8'));
   } catch (e) {
     return bad((e as NodeJS.ErrnoException).code ? 'cannot read targets file' : 'not valid JSON');
   }
-  if (!doc || !Array.isArray(doc.targets)) return bad('needs a "targets" array');
+  const list = (doc as { targets?: unknown } | null)?.targets;
+  if (!Array.isArray(list)) return bad('needs a "targets" array');
   const seen = new Set<string>();
-  return doc.targets.map((t: any, i: number): Target => {
-    if (!t || typeof t.id !== 'string' || !/^[a-z0-9_-]+$/.test(t.id)) return bad(`target ${i}: id must match ^[a-z0-9_-]+$`);
+  return list.map((raw: unknown, i: number): Target => {
+    const t = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    if (typeof t.id !== 'string' || !/^[a-z0-9_-]+$/.test(t.id)) return bad(`target ${i}: id must match ^[a-z0-9_-]+$`);
     if (seen.has(t.id)) return bad(`duplicate target id ${t.id}`);
     seen.add(t.id);
-    if (!Array.isArray(t.addrs) || t.addrs.length === 0 || !t.addrs.every((a: unknown) => typeof a === 'string' && a)) {
+    const addrs = t.addrs;
+    if (!Array.isArray(addrs) || addrs.length === 0 || !addrs.every((a: unknown) => typeof a === 'string' && a)) {
       return bad(`${t.id}: addrs must be a non-empty array of strings`);
     }
     if (typeof t.token_file !== 'string' || !t.token_file) return bad(`${t.id}: token_file is required`);
     if (t.ca_cert !== undefined && typeof t.ca_cert !== 'string') return bad(`${t.id}: ca_cert must be a string`);
-    return { id: t.id, label: typeof t.label === 'string' && t.label ? t.label : t.id, addrs: t.addrs, ca_cert: t.ca_cert, token_file: t.token_file };
+    return { id: t.id, label: typeof t.label === 'string' && t.label ? t.label : t.id, addrs: addrs as string[], ca_cert: t.ca_cert, token_file: t.token_file };
   });
+}
+
+// The token file as shown in reports: relative to the root when inside it, else with the home folder as `~`
+// (pasteable in a shell, never the absolute home path), else as configured.
+export function shownTokenPath(t: Target, root: string): string {
+  const abs = resolve(root, t.token_file);
+  const r = relative(root, abs);
+  if (!r.startsWith('..') && !isAbsolute(r)) return r;
+  const home = homedir();
+  return abs.startsWith(home + sep) ? `~${abs.slice(home.length)}` : t.token_file;
 }
 
 // Stat only: the token content is never read here.
@@ -40,6 +54,15 @@ export function tokenState(t: Target, root: string): 'present' | 'missing' {
     return s.isFile() && s.size > 0 ? 'present' : 'missing';
   } catch {
     return 'missing';
+  }
+}
+
+// Stat only: true when group or others may read the token file (chmod 600 fixes it).
+export function tokenFileOpen(t: Target, root: string): boolean {
+  try {
+    return isOpenMode(statSync(resolve(root, t.token_file)).mode);
+  } catch {
+    return false;
   }
 }
 

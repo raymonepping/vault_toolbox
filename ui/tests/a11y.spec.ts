@@ -1,6 +1,7 @@
 // axe-core WCAG 2.1 A/AA scan of every screen and state (Arcanium's a11y.spec.ts pattern).
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { F } from './root.ts'
 import type { Page } from '@playwright/test'
 
 async function scan(page: Page): Promise<string[]> {
@@ -61,7 +62,6 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
 for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`consumption has 0 axe WCAG 2.1 AA violations at ${size.width}`, async ({ page }) => {
     await page.setViewportSize(size)
-    const F = (n: string) => new URL(`./fixtures/${n}`, import.meta.url).pathname
     const found: string[] = []
     const cases: Array<[string, string, string]> = [['Count', 'clients', '50 clients'], ['Diff', 'diff', 'to'], ['Namespaces', 'ns', 'prefix']]
     for (const [m, , verdict] of cases) {

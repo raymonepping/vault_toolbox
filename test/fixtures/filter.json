@@ -2,12 +2,12 @@
   "mode": "exclude",
   "exclude_namespaces": [
     "^sandbox/",
-    "^deleted",
+    "^deleted namespace",
     "^dev/"
   ],
   "non_production_namespaces": [
     "^sandbox/",
-    "^deleted",
+    "^deleted namespace",
     "^dev/",
     "^payments/eu/"
   ]

@@ -1,5 +1,8 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 
+// True when group or others may read the file (chmod 600 fixes it).
+export const isOpenMode = (mode: number): boolean => (mode & 0o077) !== 0;
+
 export interface Config {
   addrs: string[];
   caCert?: string;
@@ -7,6 +10,8 @@ export interface Config {
   namespace?: string;
   timeoutMs: number;
   retries: number;
+  /** The token file is readable by group or others (mode & 077). */
+  tokenFileOpen?: boolean;
 }
 
 export class UsageError extends Error {}
@@ -29,9 +34,13 @@ export function loadConfig(
       : env.VAULT_ADDR
         ? [env.VAULT_ADDR]
         : [];
-  // Dedupe by origin so X and X/ do not look like two active nodes.
+  // Dedupe by origin and path so X and X/ do not look like two active nodes, while https://gw/a and https://gw/b stay two.
   const seen = new Set<string>();
-  const addrs = given.filter((a) => { let k = a; try { k = new URL(a).origin; } catch { /* validated below */ } return !seen.has(k) && !!seen.add(k); });
+  const addrs = given.filter((a) => {
+    let k = a;
+    try { const u = new URL(a); k = u.origin + u.pathname.replace(/\/+$/, ''); } catch { /* validated below */ }
+    return !seen.has(k) && !!seen.add(k);
+  });
   if (addrs.length === 0) throw new UsageError('no Vault address: use --addr, VTBX_ADDRS or VAULT_ADDR');
 
   for (const a of addrs) {
@@ -58,9 +67,11 @@ export function loadConfig(
   }
 
   let token: string | undefined;
+  let tokenFileOpen = false;
   if (env.VAULT_TOKEN_FILE) {
     try {
       token = readFileSync(env.VAULT_TOKEN_FILE, 'utf8').trim();
+      tokenFileOpen = isOpenMode(statSync(env.VAULT_TOKEN_FILE).mode);
     } catch {
       throw new UsageError(`cannot read VAULT_TOKEN_FILE ${env.VAULT_TOKEN_FILE}`);
     }
@@ -86,5 +97,6 @@ export function loadConfig(
     namespace: flags.namespace ?? (env.VAULT_NAMESPACE || undefined),
     timeoutMs,
     retries: 2,
+    ...(tokenFileOpen ? { tokenFileOpen } : {}),
   };
 }

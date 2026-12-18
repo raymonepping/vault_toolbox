@@ -2,10 +2,9 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { STACK_ROOT } from './root.ts'
+import { F, STACK_ROOT } from './root.ts'
 
 // stack.ts serves from a temp root, so saves land in a temp reports/saved/, never in the repo.
-const F = (n: string) => new URL(`./fixtures/${n}`, import.meta.url).pathname
 
 async function save(page: Page, label: string) {
   await page.getByTestId('save').click()
@@ -37,7 +36,7 @@ test('save a health run, then it appears under its label in Saved and opens with
 
 test('save a consumption run: the notice and the saved file list show no export', async ({ page }) => {
   await page.goto('/consumption')
-  await expect(page.getByText('Uploaded exports are never saved.')).toBeVisible()
+  await expect(page.getByText('Exports stay in memory and are never written to disk. Save writes the report files only.')).toBeVisible()
   await page.getByLabel('Activity export', { exact: true }).setInputFiles(F('activity-2026.json'))
   await page.getByTestId('run').click()
   await expect(page.getByTestId('verdict').getByRole('heading')).toContainText('clients')

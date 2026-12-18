@@ -9,13 +9,13 @@ import { register as registerRuns, RunCache } from './runs.ts';
 import { register as registerSaved } from './saved.ts';
 import { serveStatic } from './static.ts';
 import type { ApiContext, ApiResponse, Router } from './router.ts';
-import { loadTargets, tokenState } from './targets.ts';
-import type { Target } from './targets.ts';
+import { loadTargets, tokenFileOpen, tokenState } from './targets.ts';
 
 export { ApiError };
 export type { ApiContext, ApiRequest, ApiResponse, Handler, Router } from './router.ts';
 
-export const MAX_BODY = 32 * 1024 * 1024;
+// Two exports of up to 32 MiB each fit one diff POST; each document is capped at 32 MiB in runs.ts.
+export const MAX_BODY = 65 * 1024 * 1024;
 
 const err = (status: number, kind: ApiError['kind'], message: string): ApiResponse => ({ status, json: { error: { kind, message } } });
 
@@ -23,18 +23,28 @@ function registerBase(r: Router): void {
 r.route('GET', '/api/health', async () => ({ status: 200, json: { ok: true, version: VERSION } }));
 r.route('GET', '/api/targets', async ({ ctx }) => ({
   status: 200,
-  json: { targets: ctx.targets.map((t) => ({ id: t.id, label: t.label, addrs: t.addrs, token: tokenState(t, ctx.root) })) },
+  json: {
+    targets: ctx.targets.map((t) => {
+      const token = tokenState(t, ctx.root);
+      return { id: t.id, label: t.label, addrs: t.addrs, token, ...(token === 'present' && tokenFileOpen(t, ctx.root) ? { token_file_open: true } : {}) };
+    }),
+  },
 }));
 }
 
-async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
+// undefined: over the cap; null: the client went away mid-upload.
+async function readBody(req: IncomingMessage): Promise<Buffer | undefined | null> {
   const chunks: Buffer[] = [];
   let n = 0;
   let over = false;
-  for await (const c of req) {
-    n += (c as Buffer).length;
-    if (n > MAX_BODY) { over = true; chunks.length = 0; continue; } // keep draining so the client can read the 413
-    if (!over) chunks.push(c as Buffer);
+  try {
+    for await (const c of req) {
+      n += (c as Buffer).length;
+      if (n > MAX_BODY) { over = true; chunks.length = 0; continue; } // keep draining so the client can read the 413
+      if (!over) chunks.push(c as Buffer);
+    }
+  } catch {
+    return null;
   }
   return over ? undefined : Buffer.concat(chunks);
 }
@@ -73,8 +83,11 @@ async function handle(req: IncomingMessage, ctx: ApiContext, router: Router, por
       req.resume();
       return err(415, 'input', 'POST needs Content-Type: application/json');
     }
+    // A declared length over the cap is refused before reading; the rest drains in the background.
+    if (Number(req.headers['content-length']) > MAX_BODY) { req.resume(); return err(413, 'input', 'request body over 65 MiB'); }
     const buf = await readBody(req);
-    if (!buf) return err(413, 'input', 'request body over 32 MiB');
+    if (buf === null) return err(400, 'input', 'upload aborted'); // nobody reads this: the client is gone
+    if (!buf) return err(413, 'input', 'request body over 65 MiB');
     if (buf.length) {
       try { body = JSON.parse(buf.toString('utf8')); } catch { return err(400, 'input', 'body is not valid JSON'); }
     }

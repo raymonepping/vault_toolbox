@@ -18,7 +18,8 @@ defineProps<{ target: Target }>()
     <p>Mint a reader token into the <code>token_file</code> that <code>config/targets.json</code> sets for
       <code>{{ target.id }}</code>, then run again:</p>
     <pre class="token-fix__cmd" tabindex="0"><code>vault policy write vault-toolbox-reader policy/vault-toolbox-reader.hcl
-vault token create -policy=vault-toolbox-reader -ttl=24h -field=token &gt; &lt;token_file&gt;</code></pre>
+(umask 077; vault token create -policy=vault-toolbox-reader -ttl=24h -field=token &gt; &lt;token_file&gt;)
+chmod 600 &lt;token_file&gt;</code></pre>
     <p class="token-fix__more">Run these with a token that may write policies, against the cluster the reader should see. See docs/usage.md, Mint a reader token.</p>
   </aside>
 </template>
@@ -35,7 +36,7 @@ vault token create -policy=vault-toolbox-reader -ttl=24h -field=token &gt; &lt;t
 .token-fix code { font-family: var(--font-mono); font-size: 12px; }
 .token-fix__cmd {
   margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; overflow-x: auto;
-  background: rgba(255, 255, 255, 0.72); box-shadow: inset 0 0 0 1px var(--vg-border-subtle);
+  background: var(--vg-bg-shell); box-shadow: inset 0 0 0 1px var(--vg-border-subtle);
 }
 .token-fix__cmd code { font-size: 12px; color: var(--vg-text-primary); white-space: pre; }
 .token-fix__more { color: var(--vg-text-secondary); font-size: 12.5px; }

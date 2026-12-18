@@ -40,12 +40,12 @@ node counts come from `report.data`.
 
 ## Audience and screens
 
-| Screen | Reads | Status |
+| Screen | Reads | Hero sentence |
 |---|---|---|
-| Health | `POST /api/run/doctor` for the picked target | built |
-| Clients | `POST /api/run/clients` | Task 6 |
-| Consumption | dropped activity exports | Task 7 |
-| Saved | `reports/saved/` | Task 8 |
+| Health | `POST /api/run/doctor` for the picked target | the verdict rules above |
+| Clients | `POST /api/run/clients` for a target and window | "`<n>` clients in `<start>` to `<end>`" |
+| Consumption | `POST /api/run/consumption/<mode>` with dropped exports | count "`<n>` clients"; diff "`<old>` to `<new>` clients (+d, +p%)", both signed; namespaces "`<n>` prefixes, `<m>` suggested excludes" |
+| Saved | `GET /api/saved`, `GET /api/saved/<path>` | list "`<n>` saved reports."; a saved report renders like a live one |
 
 ## Shell
 
@@ -54,8 +54,11 @@ node counts come from `report.data`.
   chip with ink text and a blue icon. The rail's glass runs the full page height;
   its contents are sticky.
 - Floating glass topbar: the page title (`h1`) on the left; each screen
-  teleports its own controls into `#topbar-actions` (Health: target picker and
-  Run doctor).
+  teleports its own controls into `#topbar-actions`, always in this order:
+  target picker (Health, Clients), the ink Run button ("Run doctor", "Run
+  clients", "Run <mode>"), then Save. A saved report shows "All saved" and
+  "Report JSON" there instead. Below 900px the controls wrap to a second row
+  rather than cut the title. Below 640px Save shows only its icon; the word stays for screen readers.
 - Below 900px the rail becomes a bottom tab bar with the same links; the page
   keeps 72px free below the content and `scroll-padding-bottom` stops keyboard
   scrolling above the bar.
@@ -96,33 +99,60 @@ Shared by every screen (`app/components/`):
   stay in the open and ok plus info sit in one closed disclosure
   "<n> checks passed (<ok> ok, <info> info)"; a pane with no fail or warn shows
   only the disclosure.
-- `SeverityPill`: one severity as a house pill.
+- `SeverityPill`: one severity as a house pill. Warn and fail pills sit on an opaque
+  white base under their tint, since their rows carry a wash of the same hue (AA on any ground).
 - `RunStates`: empty, running, error and success slots, with a running
   default (hero with the live dot plus static skeleton panes in the result's
   shape) and an error default; one `role="status"` line for screen readers.
 - `TargetPicker`: labelled select; missing-token targets read
   "(token missing)" and get a `token missing` pill; `requireToken` makes them
   unselectable (Clients).
+- `WindowPicker` (Clients): "Last 12 months" and "This month" toggles, start
+  and end dates (UTC), cluster and entitlement. The pressed toggle gets a 2px
+  ink inset ring, like the Consumption mode buttons.
+- `DropZone` (Consumption): one JSON file, parsed in the browser; a file over
+  32 MiB (checked from its size, before reading) or that does not parse is refused
+  there and never sent. Remove sits on the zone's
+  right edge in every mode and width. The API's input error shows in red
+  under the zones, naming the file; the hero then says "Consumption could not
+  run."
+- `CountsTable`: a pane with a table that shows the top 10 rows and "Show all
+  <n>"; tables scroll sideways inside a focusable, labelled region on phones.
+- `SaveAction`: the Save button and its dialog (label rule, inline error,
+  "Writes this run's report files to reports/saved/<label>/."); success is a
+  toast "Saved to reports/saved/<label>/" in a live region that always exists.
 - `TokenFix`: the fix for a missing token file: what still runs, where the
   file is set (`config/targets.json`), and the two `vault` commands from
   `docs/usage.md`.
 
-Screen result views take `report` (plus `runId` and `files` for downloads) so
-Saved renders a stored report with the same component: `HealthResult`.
+Screen result views (`HealthResult`, `ClientsResult`, `ConsumptionResult`)
+take `report` (plus `runId` and `files` for downloads), so Saved renders a
+stored report with the same component through `ReportView`. Downloads are one
+row of `secondary-button`s under the evidence, one per rendered file.
 
 Buttons: `primary-button` (ink) for Run, one per screen; `secondary-button`
-for downloads. Radius 12px panes, 9px controls, pills full.
+for Save, downloads, Remove, Copy and mode toggles. Links (saved labels) are
+action blue `--vg-action-primary`, underlined. Disabled buttons use the house
+primitive (opacity 0.45); they carry no meaning beyond "not available yet". Radius 12px panes, 9px controls, pills full.
 
 ## States
 
 Every screen has all four:
 
-- Empty: the hero says what Run will do for the picked target.
+- Empty: the hero says what Run will do for the picked target, or (Consumption)
+  which file is still missing, or "Ready. Press Run <mode>.".
 - Running: Run and the picker disabled, hero "Checking `<label>`." with the
   live dot, skeleton panes.
 - Error: the API's message, plainly, in the hero.
 - Success: verdict hero, then the evidence. When no node answers, the hero's
   second line reads "<n> nodes, none reachable." instead of "0 clusters".
+
+Consumption keeps a notice under its inputs: "Exports stay in memory and are
+never written to disk. Save writes the report files only."
+
+Saved list: its hero is the count and where the files live ("Stored in
+reports/saved/ on this machine, newest first."), or, when empty, how to save
+one. It stays a hero so every screen opens the same way.
 
 A missing token file is not an error for Health: the `TokenFix` notice shows
 before and after the run, and doctor's own warn finding explains the skip.
@@ -135,7 +165,8 @@ is in flight. `prefers-reduced-motion` zeroes all of it. No skeleton shimmer.
 ## Accessibility
 
 axe WCAG 2.1 AA: 0 violations on every screen and state (`tests/a11y.spec.ts`),
-at 1440 and 390 wide. Labels above or beside every control, visible focus
+at 1440 and 390 wide. `tests/screens.spec.ts` writes the review screenshots
+of every screen and state to `test-results/screens/`. Labels above or beside every control, visible focus
 rings, scrollable regions focusable, `<html lang="en">`, `color-scheme: light`.
 
 ## Anti-patterns

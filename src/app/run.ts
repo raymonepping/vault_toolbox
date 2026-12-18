@@ -6,8 +6,9 @@ import { InputError, normalizeActivity } from '../activity/normalize.ts';
 import type { Filter } from '../activity/filter.ts';
 import type { ActivityDoc } from '../activity/normalize.ts';
 import { loadConfig, UsageError } from '../config.ts';
-import { exitCode } from '../contract.ts';
+import { exitCode, makeReport } from '../contract.ts';
 import type { Report } from '../contract.ts';
+import type { Config } from '../config.ts';
 import { renderReportFiles } from '../io/write.ts';
 import { countClients, diffClients, namespacePrefixes } from '../instruments/consumption.ts';
 import { runClients } from '../instruments/clients.ts';
@@ -66,10 +67,21 @@ const need = (cmd: string, name: string, v: Input | undefined): Input => {
   return v;
 };
 
-export async function runDoctorCommand(o: { env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string; now: Date }): Promise<CommandResult> {
+// A token file others can read is said in the report itself, so CLI, Markdown and UI all show it. Path only, never content.
+function tokenFileNote(report: Report, cfg: Config, env: NodeJS.ProcessEnv, now: Date, shown?: string): Report {
+  if (!cfg.tokenFileOpen) return report;
+  const path = shown ?? env.VAULT_TOKEN_FILE!;
+  const f = {
+    id: `${report.instrument}.token_file_mode`, subject: 'report', severity: 'info' as const, title: 'Token file permissions',
+    detail: `token file ${path} is readable by group or others`, evidence: { path }, hint: `chmod 600 ${path}`,
+  };
+  return makeReport(report.kind, report.target, [...report.findings, f], report.data, now);
+}
+
+export async function runDoctorCommand(o: { env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string; tokenPath?: string; now: Date }): Promise<CommandResult> {
   const cfg = loadConfig(o.env, { addr: o.addr, namespace: o.namespace, timeout: o.timeout });
   const report = await runDoctor(cfg.addrs.map((a) => new VaultClient(a, cfg)), { now: o.now, noToken: !cfg.token });
-  return finish('doctor', report, {}, 'en', 10);
+  return finish('doctor', tokenFileNote(report, cfg, o.env, o.now, o.tokenPath), {}, 'en', 10);
 }
 
 export interface CountOpts { file?: Input; filter?: Input; entitlement?: number; top: number; csvLocale: Locale; now: Date }
@@ -89,7 +101,7 @@ export async function runConsumptionDiff(o: { old?: Input; new?: Input; filter?:
   const [od, nd] = [readDoc(oldF), readDoc(newF)];
   const filter = o.filter ? readFilter(o.filter) : undefined;
   const report = diffClients(od, nd, { filter, top: o.top, now: o.now, oldSource: nameOf(oldF), newSource: nameOf(newF) });
-  return finish('consumption-diff', report, { namespaces: (report.data as any).namespaces }, o.csvLocale, o.top);
+  return finish('consumption-diff', report, { namespaces: (report.data as { namespaces: Rows[string] }).namespaces }, o.csvLocale, o.top);
 }
 
 export async function runConsumptionNamespaces(o: { file?: Input; filter?: Input; suggestThresholdPct: number; now: Date }): Promise<CommandResult> {
@@ -97,7 +109,7 @@ export async function runConsumptionNamespaces(o: { file?: Input; filter?: Input
   const doc = readDoc(file);
   const filter = o.filter ? readFilter(o.filter) : undefined;
   const report = namespacePrefixes(doc, { suggestThresholdPct: o.suggestThresholdPct, filter, now: o.now, source: nameOf(file) });
-  return finish('consumption-namespaces', report, { prefixes: (report.data as any).prefixes }, 'en', 10);
+  return finish('consumption-namespaces', report, { prefixes: (report.data as { prefixes: Rows[string] }).prefixes }, 'en', 10);
 }
 
 // Default window: the last 12 full calendar months before now, UTC.
@@ -125,7 +137,7 @@ export function parseWhen(name: 'start' | 'end', v: string): string {
 }
 
 export interface ClientsOpts {
-  env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string;
+  env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string; tokenPath?: string;
   start?: string; end?: string; filter?: Input; entitlement?: number; top: number; csvLocale: Locale; now: Date;
 }
 
@@ -137,8 +149,9 @@ export async function runClientsCommand(o: ClientsOpts): Promise<CommandResult> 
   const cfg = loadConfig(o.env, { addr: o.addr, namespace: o.namespace, timeout: o.timeout });
   if (!cfg.token) throw new UsageError('clients needs a token (VAULT_TOKEN_FILE)');
   const filter = o.filter ? readFilter(o.filter) : undefined;
-  const { report, export: exp } = await runClients(new VaultClient(cfg.addrs[0]!, cfg), { start, end, filter, entitlement: o.entitlement, top: o.top, now: o.now });
+  const res = await runClients(new VaultClient(cfg.addrs[0]!, cfg), { start, end, filter, entitlement: o.entitlement, top: o.top, now: o.now, timeoutMs: cfg.timeoutMs });
+  const report = tokenFileNote(res.report, cfg, o.env, o.now, o.tokenPath);
   const d = report.data as Rows;
-  const extra = exp ? { [`activity-${start.slice(0, 10)}_${end.slice(0, 10)}.json`]: JSON.stringify(exp, null, 2) + '\n' } : {};
+  const extra = res.export ? { [`activity-${start.slice(0, 10)}_${end.slice(0, 10)}.json`]: JSON.stringify(res.export, null, 2) + '\n' } : {};
   return finish('clients', report, { namespaces: d.namespaces!, mounts: d.mounts!, months: d.months! }, o.csvLocale, o.top, extra);
 }

@@ -42,3 +42,40 @@ test('parseFilter rejects arrays and objects with neither key, naming the source
   assert.throws(() => parseFilter([], 'src.json'), (e: unknown) => e instanceof InputError && e.message.includes('src.json'));
   assert.throws(() => parseFilter({}, 'src.json'), (e: unknown) => e instanceof InputError && e.message.includes('src.json'));
 });
+
+test('numeric strings in count fields count as numbers, with a warn saying how many', async () => {
+  const raw = js('activity-2026.json') as { data: Record<string, any> };
+  const d = structuredClone(raw);
+  d.data.total.clients = String(d.data.total.clients);
+  d.data.by_namespace[0].counts.clients = String(d.data.by_namespace[0].counts.clients);
+  d.data.months[0].counts.clients = String(d.data.months[0].counts.clients);
+  const m = await runConsumptionCount({ ...base, file: { raw: d, name: 'text.json' } });
+  const f = await runConsumptionCount({ ...base, file: { raw, name: 'text.json' } });
+  assert.deepEqual(m.report.data, f.report.data);
+  const w = m.report.findings.filter((x) => x.id === 'consumption.numeric_strings');
+  assert.equal(w.length, 1);
+  assert.equal(w[0]!.severity, 'warn');
+  assert.equal(w[0]!.evidence.fields, 3);
+  assert.ok(!f.report.findings.some((x) => x.id === 'consumption.numeric_strings'));
+  const diff = await runConsumptionDiff({ ...base, old: { raw: d, name: 'o' }, new: { raw: d, name: 'n' } });
+  assert.equal(diff.report.findings.find((x) => x.id === 'consumption.numeric_strings')?.evidence.fields, 6);
+});
+
+test('a non-numeric count is an InputError naming the field path, never the value', async () => {
+  const d = structuredClone(js('activity-2026.json')) as { data: Record<string, any> };
+  const big = 'zz'.repeat(5000);
+  d.data.by_namespace[1].mounts[0].counts.clients = big;
+  await assert.rejects(
+    runConsumptionCount({ ...base, file: { raw: d, name: 'odd.json' } }),
+    (e: unknown) => e instanceof InputError && e.message === 'odd.json: by_namespace[1].mounts[0].counts.clients must be a number',
+  );
+  for (const bad of [true, '1.5', '-3', '', { n: 1 }]) {
+    const x = structuredClone(js('activity-2026.json')) as { data: Record<string, any> };
+    x.data.total.clients = bad;
+    await assert.rejects(runConsumptionCount({ ...base, file: { raw: x, name: 'odd.json' } }), (e: unknown) => e instanceof InputError && e.message.includes('total.clients'), JSON.stringify(bad));
+  }
+  const n = structuredClone(js('activity-2026.json')) as { data: Record<string, any> };
+  n.data.months[0].counts = null;
+  n.data.total.acme_clients = null;
+  assert.equal((await runConsumptionCount({ ...base, file: { raw: n, name: 'nulls.json' } })).exitCode, 0);
+});

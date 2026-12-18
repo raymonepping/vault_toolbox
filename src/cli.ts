@@ -32,6 +32,18 @@ export function uiDirFor(root: string): string | undefined {
   return existsSync(dir) ? dir : undefined;
 }
 
+// Flags each command reads; any other flag is a usage error, so nothing is silently ignored.
+const COMMON = ['json', 'no-color', 'out'];
+const VAULT = ['addr', 'namespace', 'timeout'];
+const FLAGS: Record<string, string[]> = {
+  doctor: [...COMMON, ...VAULT],
+  clients: [...COMMON, ...VAULT, 'start', 'end', 'filter', 'entitlement', 'top', 'csv-locale'],
+  'consumption count': [...COMMON, 'file', 'filter', 'entitlement', 'top', 'csv-locale'],
+  'consumption diff': [...COMMON, 'old', 'new', 'filter', 'top', 'csv-locale'],
+  'consumption namespaces': [...COMMON, 'file', 'filter', 'suggest-threshold'],
+  serve: ['port', 'targets', 'dev-ui-port'],
+};
+
 type Io = { stdout(s: string): void; stderr(s: string): void; now?: () => Date };
 
 function posInt(name: string, v: string | undefined, dflt?: number): number | undefined {
@@ -120,6 +132,12 @@ async function dispatch(
   }
   const [cmd] = parsed.positionals;
   const v = parsed.values;
+  const allowed = FLAGS[cmd === 'consumption' ? `consumption ${parsed.positionals[1]}` : cmd ?? ''];
+  const unused = allowed ? Object.keys(v).filter((k) => !allowed.includes(k)).sort() : [];
+  if (unused.length) {
+    io.stderr(`${cmd === 'consumption' ? `consumption ${parsed.positionals[1]}` : cmd} does not use ${unused.map((k) => `--${k}`).join(', ')}\n${USAGE}`);
+    return 2;
+  }
   if (cmd === 'consumption' || cmd === 'clients') {
     try {
       const now = io.now?.() ?? new Date();

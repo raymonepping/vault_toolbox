@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { InputError, normalizeActivity } from '../src/activity/normalize.ts';
-import { loadFilter } from '../src/activity/filter.ts';
+import { readFilter } from '../src/app/run.ts';
 import { countClients } from '../src/instruments/consumption.ts';
 
 const fx = (n: string): string => new URL(`./fixtures/${n}`, import.meta.url).pathname;
@@ -26,7 +26,7 @@ test('missing by_namespace throws InputError naming the source', () => {
 });
 
 test('filter drops excluded namespaces, keeps non_production flags', () => {
-  const r = countClients(load('activity-2026.json'), { filter: loadFilter(fx('filter.json')), top: 50, now: NOW });
+  const r = countClients(load('activity-2026.json'), { filter: readFilter(fx('filter.json')), top: 50, now: NOW });
   const d = r.data as Data;
   assert.deepEqual(d.namespaces.map((n: any) => n.namespace), ['payments/', 'root', 'payments/eu/']);
   assert.equal(d.namespaces.find((n: any) => n.namespace === 'payments/eu/').non_production, true);
@@ -97,22 +97,34 @@ test('sorted, and top never truncates data', () => {
   assert.deepEqual(d.months.map((m: any) => m.timestamp), [...d.months.map((m: any) => m.timestamp)].sort());
 });
 
-test('invalid regex in filter throws InputError with the pattern', async () => {
-  const { mkdtempSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const p = `${mkdtempSync(`${tmpdir()}/vtbx-`)}/bad.json`;
-  writeFileSync(p, JSON.stringify({ exclude_namespaces: ['(['] }));
-  assert.throws(() => loadFilter(p), (e: Error) => e instanceof InputError && e.message.includes('(['));
+test('invalid regex in filter throws InputError with the pattern', () => {
+  assert.throws(() => readFilter({ raw: { exclude_namespaces: ['(['] }, name: 'bad.json' }), (e: Error) => e instanceof InputError && e.message.includes('(['));
 });
 
-test('loadFilter rejects an array and an object without either key', async () => {
-  const { mkdtempSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const dir = mkdtempSync(`${tmpdir()}/vtbx-`);
-  for (const [name, body] of [['arr.json', '[]'], ['empty.json', '{"mode":"exclude"}']] as const) {
-    writeFileSync(`${dir}/${name}`, body);
-    assert.throws(() => loadFilter(`${dir}/${name}`), (e: Error) => e instanceof InputError && e.message.includes(name));
+test('readFilter rejects an array and an object without either key', () => {
+  for (const [name, raw] of [['arr.json', []], ['empty.json', { mode: 'exclude' }]] as const) {
+    assert.throws(() => readFilter({ raw, name }), (e: Error) => e instanceof InputError && e.message.includes(name));
   }
+});
+
+test('readFilter caps pattern length at 256 and the count at 200, without echoing the pattern', () => {
+  const long = 'a'.repeat(257);
+  assert.throws(() => readFilter({ raw: { exclude_namespaces: [long] }, name: 'f.json' }), (e: Error) => e instanceof InputError && /longer than 256/.test(e.message) && !e.message.includes(long));
+  assert.ok(readFilter({ raw: { exclude_namespaces: ['a'.repeat(256)] }, name: 'f.json' }));
+  const many = Array.from({ length: 101 }, (_, i) => `^n${i}`);
+  assert.throws(() => readFilter({ raw: { exclude_namespaces: many, non_production_namespaces: many }, name: 'f.json' }), (e: Error) => e instanceof InputError && /more than 200/.test(e.message));
+  assert.ok(readFilter({ raw: { exclude_namespaces: many.slice(1), non_production_namespaces: many.slice(1) }, name: 'f.json' }));
+});
+
+test('a month above the window total is a warn naming the month', () => {
+  const c = (clients: number) => ({ clients, entity_clients: 0, non_entity_clients: clients, acme_clients: 0, secret_syncs: 0 });
+  const doc = { start_time: 'a', end_time: 'b', total: c(1), by_namespace: [{ namespace: 'root', counts: c(1), mounts: [] }],
+    months: [{ timestamp: '2026-11-01T00:00:00Z', clients: 1, new_clients: 1 }, { timestamp: '2026-12-01T00:00:00Z', clients: 3, new_clients: 1 }] };
+  const w = countClients(doc, { top: 5, now: NOW }).findings.filter((f) => f.id === 'consumption.month_over_total');
+  assert.equal(w.length, 1);
+  assert.equal(w[0]!.severity, 'warn');
+  assert.equal(w[0]!.detail, '2026-12 shows 3 clients; the window total is 1.');
+  assert.equal(countClients(load('activity-2026.json'), { top: 5, now: NOW }).findings.filter((f) => f.id === 'consumption.month_over_total').length, 0);
 });
 
 test('target.source is the given source, else the period', () => {
@@ -123,7 +135,7 @@ test('target.source is the given source, else the period', () => {
 
 test('under a filter the total says reported vs filtered and the breakdown is the filtered sum', () => {
   const doc = load('activity-2026.json');
-  const filter = loadFilter(fx('filter.json'));
+  const filter = readFilter(fx('filter.json'));
   const r = countClients(doc, { filter, top: 5, now: NOW });
   const f = r.findings.find((x) => x.id === 'consumption.total')!;
   const sum = (r.data as Data).totals.summed_namespaces;
@@ -138,11 +150,25 @@ test('under a filter the total says reported vs filtered and the breakdown is th
 
 test('kinds and finding ids follow the contract', () => {
   const doc = load('activity-2026.json');
-  const r = countClients(doc, { filter: loadFilter(fx('filter.json')), entitlement: 1, top: 5, now: NOW });
+  const r = countClients(doc, { filter: readFilter(fx('filter.json')), entitlement: 1, top: 5, now: NOW });
   assert.equal(r.kind, 'consumption.count');
   assert.equal(r.instrument, 'consumption');
   for (const f of r.findings) {
     assert.match(f.id, /^consumption\.[a-z][a-z0-9_]*$/);
     assert.equal(f.subject, 'report');
   }
+});
+
+test('counts are pluralised: 1 client, not 1 clients', () => {
+  const doc = normalizeActivity({ data: { start_time: '2026-01-01T00:00:00Z', end_time: '2026-02-01T00:00:00Z', total: { clients: 1 }, by_namespace: [{ namespace_path: '', counts: { clients: 1 }, mounts: [{ mount_path: 'a/', counts: { clients: 1 } }] }] } }, 'one.json');
+  const r = countClients(doc, { top: 10, entitlement: 1, now: NOW });
+  const text = r.findings.map((f) => f.detail).join('\n');
+  assert.match(text, /\b1 client \(/);
+  assert.doesNotMatch(text, /\b1 clients\b/);
+});
+
+test('one list of 201 patterns is refused before any is compiled', () => {
+  // '(' alone would be an invalid regex: the count message must win, so the cap runs before compiling.
+  const exclude_namespaces = ['(', ...Array.from({ length: 200 }, (_, i) => `^ns${i}/`)];
+  assert.throws(() => readFilter({ raw: { exclude_namespaces }, name: 'big.json' }), (e: Error) => e instanceof InputError && /more than 200 patterns/.test(e.message));
 });

@@ -14,7 +14,7 @@ const MODES: Array<{ id: Mode, label: string, hint: string }> = [
   { id: 'namespaces', label: 'Namespaces', hint: 'Group one export by namespace prefix and suggest small prefixes to exclude.' },
 ]
 const mode = ref<Mode>('count')
-// Shallow: a parsed export can be 32 MiB and must not be walked into Vue proxies.
+// Shallow: a parsed export can be 32 MiB (the per-file limit) and must not be walked into Vue proxies.
 const files = shallowReactive<{ exp: Picked | null, old: Picked | null, neu: Picked | null, filter: Picked | null }>({ exp: null, old: null, neu: null, filter: null })
 const entitlement = ref('')
 const threshold = ref('1')
@@ -25,14 +25,14 @@ const failure = ref<ApiFailure | null>(null)
 const ranMode = ref<Mode>('count')
 
 const ready = computed(() => (mode.value === 'diff' ? !!files.old && !!files.neu : !!files.exp))
-const MAX = '32 MiB'
-const names = () => (mode.value === 'diff' ? [files.old, files.neu] : [files.exp]).concat(files.filter).filter(Boolean).map((f) => f!.name)
 
 // The API names the source it could not read. The filter goes up unnamed, so give it its file name back.
 const inputError = computed(() => {
   const f = failure.value
   if (!f) return ''
-  if (f.message.includes('32 MiB') || f.message === 'HTTP 413') return `${names().join(' and ')} is too large. Uploads are limited to ${MAX}.`
+  if (f.message === 'HTTP 413' || f.message.startsWith('request body over')) return 'The upload is too large. Uploads are limited to 32 MiB per file.'
+  const big = f.message.match(/^(export|old|new|filter) (is larger than .*)$/)
+  if (big) return `${{ export: files.exp, old: files.old, new: files.neu, filter: files.filter }[big[1]!]?.name ?? big[1]} ${big[2]}`
   if (f.kind === 'network' || f.kind === 'internal') return ''
   return files.filter ? f.message.replace(/^filter:/, `${files.filter.name}:`) : f.message
 })

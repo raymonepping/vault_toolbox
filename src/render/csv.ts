@@ -6,7 +6,7 @@ export function toCsv(rows: Array<Record<string, Cell>>, opts: { locale: 'en' | 
   const cell = (v: Cell): string => {
     let s = v === null ? '' : typeof v === 'number' && !Number.isInteger(v) && opts.locale === 'eu' ? String(v).replace('.', ',') : String(v);
     // Spreadsheet formula prefixes in text (not numbers) get a leading quote.
-    if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return s.includes(sep) || /["\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
   };
   const keys = Object.keys(rows[0]!);

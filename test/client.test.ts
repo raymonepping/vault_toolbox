@@ -158,3 +158,31 @@ test('a response body over 16 MiB is VaultUnreachable with reason response too l
     await new Promise((r) => srv.close(r));
   }
 });
+
+test('an address with a path prefix keeps it, with or without a trailing slash', async () => {
+  const v = await startFakeVault({ '/vault/v1/sys/health': () => ({ status: 200, body: { ok: 1 } }) });
+  try {
+    for (const a of [`${v.addr}/vault`, `${v.addr}/vault/`]) assert.equal((await new VaultClient(a, cfg()).get('/v1/sys/health')).status, 200, a);
+    assert.deepEqual(v.calls.map((c) => c.path), ['/vault/v1/sys/health', '/vault/v1/sys/health']);
+  } finally {
+    await v.close();
+  }
+});
+
+test('timeoutMs overrides the timeout; retryTimeout false sends a timed-out call once, other errors still retry', async () => {
+  let n = 0;
+  const v = await startFakeVault({
+    '/v1/slow': () => ({ status: 200, body: {}, delayMs: 300 }),
+    '/v1/flaky': () => (++n === 1 ? { status: 502 } : { status: 200, body: {} }),
+  });
+  try {
+    const c = new VaultClient(v.addr, cfg({ timeoutMs: 100 }));
+    await assert.rejects(c.get('/v1/slow', { retryTimeout: false }), (e: unknown) => e instanceof VaultUnreachable && e.reason === 'timeout after 100 ms');
+    assert.equal(v.calls.filter((x) => x.path === '/v1/slow').length, 1);
+    assert.equal((await c.get('/v1/slow', { timeoutMs: 2000, retryTimeout: false })).status, 200);
+    assert.equal((await c.get('/v1/flaky', { retryTimeout: false })).status, 200);
+    assert.equal(n, 2);
+  } finally {
+    await v.close();
+  }
+});

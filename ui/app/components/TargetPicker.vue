@@ -31,12 +31,12 @@ const selected = computed(() => props.targets.find((t) => t.id === model.value))
 .picker__label { font-size: 12px; font-weight: 600; color: var(--vg-text-muted); }
 .picker__select {
   min-width: 0; max-width: 240px;
-  background: rgba(255, 255, 255, 0.72); border: 1px solid transparent;
-  box-shadow: inset 0 0 0 1px rgba(15, 26, 42, 0.14), inset 0 1px 2px rgba(15, 26, 42, 0.05);
+  background: var(--vg-bg-shell); border: 1px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--vg-border-strong), inset 0 1px 2px var(--vg-hover);
   border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; font-weight: 600;
   color: var(--vg-text-primary); outline: none;
 }
-.picker__select:focus { background: #fff; box-shadow: inset 0 0 0 2px var(--vg-focus); }
+.picker__select:focus { background: var(--vg-bg-elevated); box-shadow: inset 0 0 0 2px var(--vg-focus); }
 .picker__select:focus-visible { outline: 2px solid var(--vg-focus); outline-offset: 1px; }
 .picker__select:disabled { color: var(--vg-text-muted); cursor: not-allowed; }
 

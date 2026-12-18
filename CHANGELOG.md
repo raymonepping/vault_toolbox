@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.0 - 2026-12-18
+
+- `vtbx serve` (`make serve`): local read-only HTTP API on `127.0.0.1:18860` over the three instruments.
+  Targets from `config/targets.json` (`--targets`), `--port`, `--dev-ui-port` for `make ui-dev`.
+  Host and Origin guard, no CORS, `Cache-Control: no-store`, 65 MiB request cap (32 MiB per export, checked in the
+  browser too), JSON error bodies, run cache of 20 runs and 256 MiB.
+  Routes in `docs/api.md`.
+- Save: the only write, a cached run under `reports/saved/<label>/` with the atomic writer; uploaded exports are never written.
+- UI (`ui/`, Nuxt 4, Vault daylight glass): Health, Clients, Consumption and Saved screens, served by `vtbx serve`
+  after `make ui-build`. Downloads per run, Save dialog, missing-token fix, Playwright and axe tests (`make ui-test`).
+- Vault response bodies capped at 16 MiB; unexpected errors exit 3 with no stack.
+- Save refuses a label folder that is a symlink or resolves outside `reports/saved/`; two different runs saved in the
+  same second keep both; a clients save names its activity export `<base>-activity.json`; the list parses saved report
+  names only and skips unreadable folders.
+- Clients: the report window is the one Vault answered (`target.start`/`end`), the requested one stays in
+  `target.requested_start`/`requested_end`, with an `info` `clients.window` when they differ. The activity query has
+  its own 120 s timeout and is not resent on timeout.
+- Consumption: a `warn` `consumption.month_over_total` when a month shows more clients than the window total; numeric
+  strings in count fields count as numbers with a `warn` `consumption.numeric_strings`; any other non-number is an
+  input error (exit 2) naming the field path. Only Vault's `deleted namespace "<id>"` form joins the `deleted namespace`
+  prefix group. The diff finding signs the percentage. Filter files: at most 200 patterns of at most 256 characters.
+- Doctor: licence, mounts and auth methods run at once, and clusters run at once, the health, seal and token calls of one node stay sequential, so a node that hangs after health can cost up to three timeout windows.
+- Doctor and clients: an `info` `<instrument>.token_file_mode` with `chmod 600 <path>` when the token file is readable by
+  group or others; `/api/targets` sets `token_file_open`.
+- CLI: a flag the command does not use is a usage error (exit 2). An address keeps its path prefix, and two prefixed
+  addresses on one host are two nodes. CSV formula guard also covers a leading tab or carriage return.
+
 ## 0.1.0 - 2026-12-18
 
 - Report contract: severities `ok|info|warn|fail`, sorted lists, byte-stable output, exit codes 0, 1, 2.

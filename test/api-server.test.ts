@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -33,7 +34,7 @@ const testRoutes = (r: Router): void => {
 
 let srv: Awaited<ReturnType<typeof startServer>>;
 before(async () => { srv = await startServer({ port: 0, root, targetsPath: 'targets.json', extraRoutes: testRoutes }); });
-after(async () => { await srv.close(); });
+after(async () => { await srv.close(); rmSync(root, { recursive: true, force: true }); });
 
 describe('server', () => {
   test('GET /api/health is { ok: true, version }', async () => {
@@ -45,10 +46,23 @@ describe('server', () => {
   });
 
   test('GET /api/targets lists id, label, addrs and token present|missing, never a token', async () => {
+    chmodSync(join(root, 'tok-present'), 0o600);
     const r = await call(srv.url, 'GET', '/api/targets');
     assert.equal(r.status, 200);
     assert.deepEqual(r.json.targets.map((t: any) => [t.id, t.label, t.addrs.length, t.token]), [['lab_a', 'Lab A', 1, 'present'], ['lab-b', 'Lab B', 2, 'missing']]);
+    assert.ok(!r.json.targets.some((t: any) => 'token_file_open' in t));
     assert.ok(!r.text.includes(FAKE_TOKEN));
+  });
+
+  test('a token file readable by others is flagged token_file_open, stat only', async () => {
+    chmodSync(join(root, 'tok-present'), 0o644);
+    try {
+      const r = await call(srv.url, 'GET', '/api/targets');
+      assert.equal(r.json.targets.find((t: any) => t.id === 'lab_a').token_file_open, true);
+      assert.ok(!r.text.includes(FAKE_TOKEN));
+    } finally {
+      chmodSync(join(root, 'tok-present'), 0o600);
+    }
   });
 
   test('Host other than 127.0.0.1:<port> or localhost:<port> is 403', async () => {
@@ -89,9 +103,37 @@ describe('server', () => {
     assert.equal(r.status, 415);
   });
 
-  test('body over 32 MiB is 413', async () => {
-    const r = await call(srv.url, 'POST', '/api/_post', { body: Buffer.alloc(32 * 1024 * 1024 + 1, 0x20) });
+  test('body over 65 MiB is 413, by content-length and when chunked', async () => {
+    const r = await call(srv.url, 'POST', '/api/_post', { body: Buffer.alloc(65 * 1024 * 1024 + 1, 0x20) });
     assert.equal(r.status, 413);
+    const status = await new Promise<number>((done, bad) => {
+      const u = new URL(srv.url);
+      const req = request({ host: u.hostname, port: u.port, method: 'POST', path: '/api/_post', headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); done(res.statusCode ?? 0); });
+      req.on('error', bad);
+      const chunk = Buffer.alloc(1024 * 1024, 0x20);
+      for (let i = 0; i < 66; i++) req.write(chunk);
+      req.end();
+    });
+    assert.equal(status, 413);
+    assert.equal((await call(srv.url, 'POST', '/api/_post', { body: JSON.stringify({ a: 'x'.repeat(40 * 1024 * 1024) }) })).status, 200);
+  });
+
+  test('an upload dropped mid-body logs no unexpected error; the server keeps answering', async () => {
+    const errs: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((s: string) => { errs.push(String(s)); return true; }) as typeof process.stderr.write;
+    try {
+      await new Promise<void>((done) => {
+        const u = new URL(srv.url);
+        const req = request({ host: u.hostname, port: u.port, method: 'POST', path: '/api/_post', headers: { 'content-type': 'application/json', 'content-length': '1000000' } });
+        req.on('error', () => done());
+        req.write('{"a":', () => setTimeout(() => { req.destroy(); setTimeout(done, 100); }, 50));
+      });
+    } finally {
+      process.stderr.write = write;
+    }
+    assert.ok(!errs.some((e) => e.includes('unexpected error')), errs.join(''));
+    assert.equal((await call(srv.url, 'GET', '/api/health')).status, 200);
   });
 
   test('invalid JSON body is 400 input', async () => {
@@ -239,7 +281,7 @@ describe('serve --dev-ui-port', () => {
 
 describe('serve ui dir', () => {
   test('is ui/.output/public when that folder exists, else undefined so GET / keeps the build hint', () => {
-    const r = mkdtempSync(join(tmpdir(), 'vtbx-uidir-'));
+    const r = mkdtempSync(join(root, 'uidir-'));
     assert.equal(uiDirFor(r), undefined);
     mkdirSync(join(r, 'ui', '.output', 'public'), { recursive: true });
     assert.equal(uiDirFor(r), join(r, 'ui', '.output', 'public'));

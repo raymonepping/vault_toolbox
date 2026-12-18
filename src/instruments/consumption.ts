@@ -1,4 +1,4 @@
-import { makeReport } from '../contract.ts';
+import { makeReport, plural } from '../contract.ts';
 import type { Finding, Report } from '../contract.ts';
 import type { ActivityDoc, Counts } from '../activity/normalize.ts';
 import type { Filter } from '../activity/filter.ts';
@@ -16,6 +16,16 @@ const add = (a: Counts, b: Counts): Counts => ({
   secret_syncs: a.secret_syncs + b.secret_syncs,
 });
 const sum = (cs: Counts[]): Counts => cs.reduce(add, ZERO);
+
+// Count fields that came as text were counted as numbers: say so, the export went through some tool.
+const numericStrings = (docs: ActivityDoc[]): Finding[] => {
+  const n = docs.reduce((t, d) => t + (d.numeric_strings ?? 0), 0);
+  return n === 0 ? [] : [{
+    id: 'consumption.numeric_strings', subject: 'report', severity: 'warn', title: 'Counts given as text',
+    detail: `${plural(n, 'count field')} given as text, counted as numbers.`,
+    evidence: { fields: n }, hint: 'check the tool that produced or converted this export',
+  }];
+};
 
 export function countClients(
   doc: ActivityDoc,
@@ -51,23 +61,34 @@ export function countClients(
   const findings: Finding[] = [{
     id: 'consumption.total', subject: 'report', severity: 'info', title: 'Clients',
     detail: f
-      ? `${reported.clients} clients reported by Vault (unfiltered); ${filtered.clients} after filter (${kinds(filtered)})`
-      : `${reported.clients} clients (${kinds(reported)})`,
+      ? `${plural(reported.clients, 'client')} reported by Vault (unfiltered); ${filtered.clients} after filter (${kinds(filtered)})`
+      : `${plural(reported.clients, 'client')} (${kinds(reported)})`,
     evidence: f ? { ...reported, filtered_clients: filtered.clients } : { ...reported },
   }];
   if (reported.clients !== allSummed) {
     findings.push({
       id: 'consumption.total_mismatch', subject: 'report', severity: 'warn',
       title: 'Reported total differs from the sum of namespaces',
-      detail: `The export reports ${reported.clients} clients; its namespaces sum to ${allSummed}.`,
+      detail: `The export reports ${plural(reported.clients, 'client')}; its namespaces sum to ${allSummed}.`,
       evidence: { reported: reported.clients, summed: allSummed },
     });
   }
+  // Vault's months and its deduplicated total come from one answer; a month above the total means they disagree.
+  for (const m of months.filter((x) => x.clients > reported.clients)) {
+    const month = m.timestamp.slice(0, 7);
+    findings.push({
+      id: 'consumption.month_over_total', subject: 'report', severity: 'warn',
+      title: 'A month shows more clients than the window total',
+      detail: `${month} shows ${plural(m.clients, 'client')}; the window total is ${reported.clients}.`,
+      evidence: { month, month_clients: m.clients, total: reported.clients },
+    });
+  }
+  findings.push(...numericStrings([doc]));
   for (const r of reconciliation) {
     findings.push({
       id: 'consumption.mount_delta', subject: 'report', severity: 'warn',
       title: 'Mounts do not add up to the namespace count',
-      detail: `Namespace ${r.namespace} reports ${r.namespace_clients} clients; its ${r.mounts} mounts sum to ${r.mounts_clients_sum}.`,
+      detail: `Namespace ${r.namespace} reports ${plural(r.namespace_clients, 'client')}; its ${plural(r.mounts, 'mount')} sum to ${r.mounts_clients_sum}.`,
       evidence: { namespace: r.namespace, namespace_clients: r.namespace_clients, mounts_clients_sum: r.mounts_clients_sum, delta: r.delta },
     });
   }
@@ -81,7 +102,7 @@ export function countClients(
       id: 'consumption.entitlement', subject: 'report',
       severity: status === 'under' ? 'ok' : status === 'exact' ? 'warn' : 'fail',
       title: `Clients are ${status} the entitlement`,
-      detail: `${value} clients against an entitlement of ${opts.entitlement} (${status}, by ${by}).`,
+      detail: `${plural(value, 'client')} against an entitlement of ${opts.entitlement} (${status}, by ${by}).`,
       evidence: { limit: opts.entitlement, value, by },
     });
   }
@@ -133,14 +154,14 @@ export function diffClients(
   const findings: Finding[] = [{
     id: 'consumption.diff_summary', subject: 'report', severity: 'info',
     title: 'Client change between the two exports',
-    detail: `${oldTotal} clients before, ${newTotal} after (${delta >= 0 ? '+' : ''}${delta}${summary.pct_change === null ? '' : `, ${summary.pct_change}%`}).`,
+    detail: `${plural(oldTotal, 'client')} before, ${newTotal} after (${delta >= 0 ? '+' : ''}${delta}${summary.pct_change === null ? '' : `, ${summary.pct_change > 0 ? '+' : ''}${summary.pct_change}%`}).`,
     evidence: { old_clients: oldTotal, new_clients: newTotal, delta, pct_change: summary.pct_change },
-  }];
+  }, ...numericStrings([oldDoc, newDoc])];
   for (const r of movers) {
     findings.push({
       id: 'consumption.non_production_mover', subject: 'report', severity: 'warn',
       title: 'A non-production namespace changed its client count',
-      detail: `Non-production namespace ${r.namespace} went from ${r.old_clients} to ${r.new_clients} clients.`,
+      detail: `Non-production namespace ${r.namespace} went from ${r.old_clients} to ${plural(r.new_clients, 'client')}.`,
       evidence: { namespace: r.namespace, old_clients: r.old_clients, new_clients: r.new_clients, delta: r.delta_clients },
     });
   }
@@ -155,7 +176,8 @@ export function diffClients(
 
 const prefixOf = (ns: string): string => {
   if (ns === 'root') return 'root';
-  if (ns.startsWith('deleted')) return 'deleted';
+  // Vault names a deleted namespace `deleted namespace "<id>"`; a real namespace such as deleted_audit/ keeps its own prefix.
+  if (ns.startsWith('deleted namespace')) return 'deleted namespace';
   return `${ns.split('/')[0]}/`;
 };
 
@@ -180,13 +202,13 @@ export function namespacePrefixes(
     .filter((p) => p.prefix !== 'root' && p.clients_sum * 100 <= opts.suggestThresholdPct * total && !opts.filter?.exclude.some((re) => re.test(p.prefix)))
     .map((p) => pattern(p.prefix))
     .sort(cmp);
-  const findings: Finding[] = prefixes
+  const findings: Finding[] = [...numericStrings([doc]), ...prefixes
     .filter((p) => suggested_excludes.includes(pattern(p.prefix)))
     .map((p) => ({
       id: 'consumption.suggested_exclude', subject: 'report', severity: 'info' as const,
       title: 'Small prefix, candidate for an exclude pattern',
-      detail: `${p.prefix} holds ${p.clients_sum} clients (${(p.share_of_total * 100).toFixed(2)}% of the total).`,
+      detail: `${p.prefix} holds ${plural(p.clients_sum, 'client')} (${(p.share_of_total * 100).toFixed(2)}% of the total).`,
       evidence: { prefix: p.prefix, clients_sum: p.clients_sum, namespaces_count: p.namespaces_count },
-    }));
+    }))];
   return makeReport('consumption.namespaces', { source: opts.source ?? `${doc.start_time}..${doc.end_time}` }, findings, { prefixes, suggested_excludes }, opts.now);
 }

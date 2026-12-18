@@ -81,3 +81,49 @@ test('an unexpected error exits 3 with a one-line message and no stack', async (
   assert.match(e, /^unexpected error: boom\n$/);
   assert.equal(e.includes('    at '), false);
 });
+
+test('a flag the command does not use is a usage error naming it; nothing runs', async () => {
+  const v = await vault(false);
+  try {
+    for (const [argv, flags] of [
+      [['doctor', '--addr', v.addr, '--top', '3', '--csv-locale', 'eu'], '--csv-locale, --top'],
+      [['serve', '--addr', v.addr], '--addr'],
+      [['consumption', 'namespaces', '--file', 'x.json', '--top', '3'], '--top'],
+      [['clients', '--addr', v.addr, '--file', 'x.json'], '--file'],
+    ] as const) {
+      const t = io();
+      assert.equal(await main([...argv], { VAULT_TOKEN: TOKEN }, t.io), 2, argv.join(' '));
+      assert.match(t.err.join(''), new RegExp(`does not use ${flags}`));
+      assert.equal(t.out.length, 0);
+    }
+    assert.equal(v.calls.length, 0);
+  } finally {
+    await v.close();
+  }
+});
+
+test('a token file readable by others adds an info finding with the chmod hint, path only', async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const d = mkdtempSync(join(tmpdir(), 'vtbx-cli-'));
+  const v = await vault(false);
+  try {
+    const f = join(d, 'tok');
+    writeFileSync(f, TOKEN + '\n');
+    chmodSync(f, 0o644);
+    let t = io();
+    assert.equal(await main(['doctor', '--addr', v.addr, '--json'], { VAULT_TOKEN_FILE: f }, t.io), 0);
+    const m = JSON.parse(t.out.join('')).findings.find((x: { id: string }) => x.id === 'doctor.token_file_mode');
+    assert.equal(m.severity, 'info');
+    assert.equal(m.hint, `chmod 600 ${f}`);
+    assert.ok(!t.out.join('').includes(TOKEN));
+    chmodSync(f, 0o600);
+    t = io();
+    await main(['doctor', '--addr', v.addr, '--json'], { VAULT_TOKEN_FILE: f }, t.io);
+    assert.ok(!JSON.parse(t.out.join('')).findings.some((x: { id: string }) => x.id === 'doctor.token_file_mode'));
+  } finally {
+    await v.close();
+    rmSync(d, { recursive: true, force: true });
+  }
+});

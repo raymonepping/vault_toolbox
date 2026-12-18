@@ -1,5 +1,6 @@
 // Screenshots for the visual review, written to test-results/screens/.
 import { expect, test } from '@playwright/test'
+import { F } from './root.ts'
 
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }]
 const CASES: Array<[string, string, string | null]> = [
@@ -68,7 +69,6 @@ for (const size of SIZES) {
 for (const size of SIZES) {
   for (const m of ['Count', 'Diff', 'Namespaces']) {
     test(`screenshot consumption-${m.toLowerCase()} at ${size.width}`, async ({ page }) => {
-      const F = (n: string) => new URL(`./fixtures/${n}`, import.meta.url).pathname
       await page.setViewportSize(size)
       await page.goto('/consumption')
       await page.getByRole('button', { name: m, exact: true }).first().click()

@@ -9,7 +9,7 @@ import { toMarkdown } from '../src/render/markdown.ts';
 import { writeReport } from '../src/io/write.ts';
 import { normalizeActivity } from '../src/activity/normalize.ts';
 import { countClients, diffClients, namespacePrefixes } from '../src/instruments/consumption.ts';
-import { loadFilter } from '../src/activity/filter.ts';
+import { readFilter } from '../src/app/run.ts';
 import { makeReport } from '../src/contract.ts';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
@@ -81,7 +81,7 @@ test('count markdown: reconciliation and entitlement', () => {
 });
 
 test('diff markdown and csv cell', () => {
-  const f = loadFilter(fx('filter.json'));
+  const f = readFilter(fx('filter.json'));
   const r = diffClients(docOf('activity-2025.json'), docOf('activity-2026.json'), { filter: f, top: 5, now: NOW });
   const md = toMarkdown(r, { top: 5 });
   assert.ok(nsRows(md, 'Summary').some((l) => l.includes('26.67')));
@@ -119,6 +119,7 @@ test('markdown escapes backslash and pipe; csv neutralises formula prefixes', ()
   assert.match(toMarkdown(odd, { top: 5 }), /a\\\\\\\|b/);
   const csv = toCsv([{ a: '=1+1', b: '+x', c: '-x', d: '@x', e: 'ok', f: -3 }], { locale: 'en' });
   assert.equal(csv, "a,b,c,d,e,f\n'=1+1,'+x,'-x,'@x,ok,-3\n");
+  assert.equal(toCsv([{ a: '\t=1', b: '\r=1' }], { locale: 'en' }), "a,b\n'\t=1,\"'\r=1\"\n");
 });
 
 test('writeReport removes stale csv and md of its base, nothing else', async () => {

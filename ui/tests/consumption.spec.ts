@@ -1,10 +1,10 @@
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-const F = (n: string) => new URL(`./fixtures/${n}`, import.meta.url).pathname
+import { F } from './root.ts'
 const hero = (page: Page) => page.getByTestId('verdict')
 const heading = (page: Page) => hero(page).getByRole('heading')
 const run = (page: Page) => page.getByTestId('run')
@@ -50,7 +50,9 @@ test('diff renders old to new with the change and the periods', async ({ page })
   await page.getByLabel('Old export', { exact: true }).setInputFiles(F('activity-2025.json'))
   await page.getByLabel('New export', { exact: true }).setInputFiles(F('activity-2026.json'))
   await run(page).click()
-  await expect(heading(page)).toHaveText(/^\d+ to \d+ clients \([+-]?\d+(, -?[\d.]+%)?\)$/)
+  await expect(heading(page)).toHaveText(/^\d+ to \d+ clients \([+-]?\d+(, [+-]?[\d.]+%)?\)$/)
+  // The fixtures grow 34 to 50: delta and percentage both carry the sign.
+  await expect(heading(page)).toContainText('(+16, +47.06%)')
   await expect(page.getByTestId('verdict-detail')).toContainText('Old export 2025-01-01 to 2025-12-31. New export 2026-01-01 to 2026-12-31.')
   await expect(page.getByRole('region', { name: 'Change by namespace', exact: true })).toBeVisible()
 })
@@ -108,15 +110,48 @@ test('an unparsable file is rejected in the browser and no request is sent', asy
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('a 40 MB file shows the 413 message', async ({ page }) => {
+test('a file over 32 MiB is refused in the browser before reading, and no request is sent', async ({ page }) => {
   const dir = mkdtempSync(join(tmpdir(), 'vtbx-big-'))
   const big = join(dir, 'huge-export.json')
-  writeFileSync(big, JSON.stringify({ data: { pad: 'x'.repeat(40 * 1024 * 1024) } }))
+  writeFileSync(big, JSON.stringify({ data: { pad: 'x'.repeat(33 * 1024 * 1024) } }))
+  let posted = 0
+  page.on('request', (r) => { if (r.method() === 'POST') posted++ })
   try {
     await open(page, 'Count')
     await page.getByLabel('Activity export', { exact: true }).setInputFiles(big)
+    await expect(page.getByRole('alert')).toHaveText('huge-export.json is larger than 32 MiB.')
+    await expect(run(page)).toBeDisabled()
+    expect(posted).toBe(0)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('an API 400 about a too-large upload names the file; a 413 gets the fixed text', async ({ page }) => {
+  const answer = (status: number, message: string) => page.route('**/api/run/consumption/count', (route) => route.fulfill({
+    status, contentType: 'application/json', body: JSON.stringify({ error: { kind: 'input', message } }),
+  }))
+  await open(page, 'Count')
+  await page.getByLabel('Activity export', { exact: true }).setInputFiles(F('activity-2026.json'))
+  await answer(400, 'export is larger than 32 MiB')
+  await run(page).click()
+  await expect(page.getByTestId('input-error')).toHaveText('activity-2026.json is larger than 32 MiB')
+  await page.unrouteAll()
+  await answer(413, 'request body over 65 MiB')
+  await run(page).click()
+  await expect(page.getByTestId('input-error')).toHaveText('The upload is too large. Uploads are limited to 32 MiB per file.')
+})
+
+test('two 20 MiB exports diff in one request', async ({ page }) => {
+  const dir = mkdtempSync(join(tmpdir(), 'vtbx-big-'))
+  const pad = 'x'.repeat(20 * 1024 * 1024)
+  const [o, n] = [join(dir, 'old-big.json'), join(dir, 'new-big.json')]
+  writeFileSync(o, JSON.stringify({ ...JSON.parse(readFileSync(F('activity-2025.json'), 'utf8')), pad }))
+  writeFileSync(n, JSON.stringify({ ...JSON.parse(readFileSync(F('activity-2026.json'), 'utf8')), pad }))
+  try {
+    await open(page, 'Diff')
+    await page.getByLabel('Old export', { exact: true }).setInputFiles(o)
+    await page.getByLabel('New export', { exact: true }).setInputFiles(n)
     await run(page).click()
-    await expect(page.getByTestId('input-error')).toHaveText('huge-export.json is too large. Uploads are limited to 32 MiB.', { timeout: 20_000 })
+    await expect(heading(page)).toContainText('(+16, +47.06%)', { timeout: 30_000 })
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

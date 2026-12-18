@@ -17,4 +17,7 @@ const ICON = { ok: CircleCheck, info: Info, warn: TriangleAlert, fail: CircleX }
 <style scoped>
 .sev { min-width: 54px; justify-content: center; letter-spacing: 0.02em; }
 .sev__icon { width: 12px; height: 12px; stroke-width: 2.25; }
+/* Warn and fail rows carry their own wash: an opaque base under the pill's tint keeps its text at AA on any ground. */
+.sev[data-severity='warn'] { background: linear-gradient(var(--vg-pending-bg), var(--vg-pending-bg)) var(--vg-bg-elevated); }
+.sev[data-severity='fail'] { background: linear-gradient(var(--vg-critical-bg), var(--vg-critical-bg)) var(--vg-bg-elevated); }
 </style>
