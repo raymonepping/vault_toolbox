@@ -1,5 +1,9 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { startServer } from './api/server.ts';
 import { InputError } from './activity/normalize.ts';
 import { runConsumptionCount, runConsumptionDiff, runClientsCommand, runConsumptionNamespaces, runDoctorCommand } from './app/run.ts';
 import type { CommandResult } from './app/run.ts';
@@ -13,13 +17,20 @@ const CONSUMPTION_USAGE = `usage: vtbx consumption count --file F [--filter F] [
 An output write failure exits 2.
 `;
 
-const USAGE = `usage: vtbx <doctor|clients|consumption> [--addr URL]... [--namespace NS] [--timeout MS] [--json] [--no-color]
+const USAGE = `usage: vtbx <doctor|clients|consumption|serve> [--addr URL]... [--namespace NS] [--timeout MS] [--json] [--no-color]
        vtbx clients [--start ISO] [--end ISO] [--filter F] [--entitlement N] [--top N] [--out DIR] [--csv-locale en|eu]
        vtbx consumption count --file F [--filter F] [--entitlement N] [--top N] [--out DIR] [--csv-locale en|eu]
        vtbx consumption diff --old F --new F [--filter F] [--top N] [--out DIR] [--csv-locale en|eu]
        vtbx consumption namespaces --file F [--suggest-threshold PCT] [--out DIR]
+       vtbx serve [--port 18860] [--targets config/targets.json] [--dev-ui-port 18861]
 Token: VAULT_TOKEN_FILE (preferred) or VAULT_TOKEN. Address: --addr, VTBX_ADDRS or VAULT_ADDR.
 `;
+
+/** The built UI under the repo root, or undefined so serve answers "UI not built: run make ui-build". */
+export function uiDirFor(root: string): string | undefined {
+  const dir = join(root, 'ui', '.output', 'public');
+  return existsSync(dir) ? dir : undefined;
+}
 
 type Io = { stdout(s: string): void; stderr(s: string): void; now?: () => Date };
 
@@ -71,7 +82,7 @@ async function writeOut(io: Io, dir: string, files: Record<string, string>, base
   for (const p of paths) io.stderr(`wrote ${p}\n`);
 }
 
-export async function main(
+async function dispatch(
   argv: string[],
   env: NodeJS.ProcessEnv,
   io: Io,
@@ -98,6 +109,9 @@ export async function main(
         'csv-locale': { type: 'string' },
         start: { type: 'string' },
         end: { type: 'string' },
+        port: { type: 'string' },
+        targets: { type: 'string' },
+        'dev-ui-port': { type: 'string' },
       },
     });
   } catch (e) {
@@ -126,6 +140,25 @@ export async function main(
       throw e;
     }
   }
+  if (cmd === 'serve') {
+    try {
+      const port = posInt('port', v.port, 18860)!;
+      if (port > 65535) throw new UsageError('--port must be 1-65535');
+      const devUiPort = posInt('dev-ui-port', v['dev-ui-port']);
+      if (devUiPort !== undefined && devUiPort > 65535) throw new UsageError('--dev-ui-port must be 1-65535');
+      const root = fileURLToPath(new URL('..', import.meta.url));
+      const srv = await startServer({ port, root, targetsPath: v.targets ? resolve(v.targets) : 'config/targets.json', uiDir: uiDirFor(root), devUiPort, now: io.now });
+      io.stdout(`vtbx serve: ${srv.url}\n`);
+      await new Promise<void>((done) => { for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => void srv.close().then(done)); });
+      return 0;
+    } catch (e) {
+      if (e instanceof UsageError || (e as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+        io.stderr(`${e instanceof UsageError ? e.message : `port ${v.port ?? 18860} is already in use`}\n`);
+        return 2;
+      }
+      throw e;
+    }
+  }
   if (cmd !== 'doctor') {
     io.stderr(USAGE);
     return 2;
@@ -139,6 +172,15 @@ export async function main(
       return 2;
     }
     throw e;
+  }
+}
+
+export async function main(argv: string[], env: NodeJS.ProcessEnv, io: Io): Promise<number> {
+  try {
+    return await dispatch(argv, env, io);
+  } catch (e) {
+    io.stderr(`unexpected error: ${e instanceof Error ? e.message : String(e)}\n`);
+    return 3;
   }
 }
 

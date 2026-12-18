@@ -19,6 +19,9 @@ export class VaultUnreachable extends Error {
   }
 }
 
+const MAX_BODY = 16 * 1024 * 1024;
+class TooLarge extends Error {}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const retryable = (s: number) => s === 429 || (s >= 500 && s !== 501 && s !== 503);
 
@@ -54,6 +57,7 @@ export class VaultClient {
         if (!retryable(reply.status) || attempt === this.cfg.retries) return reply;
         reason = `HTTP ${reply.status}`;
       } catch (e) {
+        if (e instanceof TooLarge) throw new VaultUnreachable(this.addr, 'response too large (over 16 MiB)');
         // Node error messages carry no request headers, so no token can leak here.
         reason = signal.aborted
           ? `timeout after ${this.cfg.timeoutMs} ms`
@@ -70,7 +74,12 @@ export class VaultClient {
       const lib = url.protocol === 'https:' ? https : http;
       const req = lib.request(url, { method: 'GET', headers, signal, ca: this.ca, rejectUnauthorized: true }, (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
+        let size = 0;
+        res.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size > MAX_BODY) { req.destroy(); reject(new TooLarge()); return; }
+          chunks.push(c);
+        });
         res.on('error', (e) => { reject(e); });
         res.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8');

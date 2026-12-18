@@ -1,0 +1,60 @@
+# vtbx serve API
+
+Base `http://127.0.0.1:18860/api`, loopback only. JSON in and out. Every response has
+`Cache-Control: no-store`. Read-only towards Vault; the only write is Save.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /api/health` | | `{ ok, version }` |
+| `GET /api/targets` | | `{ targets: [{ id, label, addrs, token }] }`, `token` is `present` or `missing` |
+| `POST /api/run/doctor` | `{ target }` | run result |
+| `POST /api/run/clients` | `{ target, addr?, start?, end?, filter?, entitlement? }` | run result |
+| `POST /api/run/consumption/count` | `{ export, export_name?, filter?, entitlement? }` | run result |
+| `POST /api/run/consumption/diff` | `{ old, new, old_name?, new_name?, filter? }` | run result |
+| `POST /api/run/consumption/namespaces` | `{ export, export_name?, suggest_threshold_pct?, filter? }` | run result |
+| `GET /api/runs/<run_id>/files/<name>` | | one rendered file as a download |
+| `POST /api/saved` | `{ label, run_id }` | `{ path }`, relative to `reports/saved/` |
+| `GET /api/saved` | | `{ saved: [{ path, kind, label, generated_at }] }`, newest first |
+| `GET /api/saved/<label>/<file>.json` | | the saved report JSON |
+
+## Runs and the cache
+
+A run result is `{ run_id, report, exit_code, files: [name] }`. The server keeps the full result of
+the last 20 runs in memory (oldest dropped first, gone when serve stops). `run_id` is 32 hex chars.
+`export`, `old` and `new` are parsed JSON of a Vault activity export; a dropped file that is not one
+is `400`. `start` and `end` follow the CLI rules.
+
+## Save
+
+Save takes a `run_id`, never report content from the browser, and writes the server's copy of that
+run under `reports/saved/<label>/` with the atomic writer.
+
+- Label: `^[A-Za-z0-9 _.-]{1,64}$`, spaces become `_`, a label of only dots is refused. Anything else is `400`.
+- Files: `<kind>-<YYYYMMDDTHHMMSSZ from generated_at>.json` plus the same base's `.md` and `.csv`.
+  A clients run also writes its activity export. Uploaded customer exports are never written.
+- Saving the same run to the same label again overwrites the same names.
+- Unknown or evicted `run_id`: `404`.
+- The list reads `*.json` files one level under `reports/saved/` whose JSON has `tool: "vault_toolbox"`
+  and a `kind`; other files and symlinked label folders are skipped.
+- `GET /api/saved/<path>` resolves the real path inside `reports/saved/`. `..`, `.`, empty, backslash
+  or NUL segments, non-`.json` names and symlinks pointing outside are `404`.
+
+## Static UI
+
+`GET` and `HEAD` for any path outside `/api` serve `uiDir` (`ui/.output/public`). Unknown paths fall
+back to `index.html`; a resolved file must stay inside `uiDir` (a symlink out is `404`). Content type
+comes from the extension (html, js, mjs, css, json, svg, png, woff2, ico, txt, map), else
+`application/octet-stream`. A missing `/api/...` route is a JSON `404`, never `index.html`. Without
+`uiDir`, `GET /` is `404` with `UI not built: run make ui-build`.
+
+## Errors and guard
+
+Error body: `{ error: { kind: 'usage' | 'input' | 'not_found' | 'internal', message } }`.
+`400` usage or input, `403` guard, `404` unknown path, target, run or file, `405` wrong method,
+`413` body over 32 MiB, `415` POST without `application/json`, `500` message `unexpected error`
+(details on stderr only).
+
+Guard on every request: `Host` must be `127.0.0.1:<port>` or `localhost:<port>`; a present `Origin`
+must be `http://` plus one of those; else `403`. No CORS headers are sent. `vtbx serve --dev-ui-port <p>`
+(only `make ui-dev`, with 18861) adds `127.0.0.1:<p>` and `localhost:<p>` to both lists, so the Nuxt dev
+server can proxy `/api` without rewriting Host or Origin.

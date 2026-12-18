@@ -20,6 +20,18 @@ function patterns(file: string, key: string, v: unknown): RegExp[] {
   });
 }
 
+export function parseFilter(j: unknown, source: string): Filter {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new InputError(`${source}: filter must be a JSON object`);
+  const o = j as Record<string, unknown>;
+  if (o.exclude_namespaces === undefined && o.non_production_namespaces === undefined) {
+    throw new InputError(`${source}: needs exclude_namespaces or non_production_namespaces`);
+  }
+  return {
+    exclude: patterns(source, 'exclude_namespaces', o.exclude_namespaces),
+    nonProduction: patterns(source, 'non_production_namespaces', o.non_production_namespaces),
+  };
+}
+
 export function loadFilter(path: string): Filter {
   let text: string;
   try {
@@ -27,19 +39,12 @@ export function loadFilter(path: string): Filter {
   } catch (e) {
     throw new InputError(`${path}: cannot read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
   }
-  let j: Record<string, unknown>;
+  let j: unknown;
   try {
     j = JSON.parse(text);
   } catch {
     // The parser message quotes the input: never echo it.
     throw new InputError(`${path}: not valid JSON`);
   }
-  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new InputError(`${path}: filter must be a JSON object`);
-  if (j.exclude_namespaces === undefined && j.non_production_namespaces === undefined) {
-    throw new InputError(`${path}: needs exclude_namespaces or non_production_namespaces`);
-  }
-  return {
-    exclude: patterns(path, 'exclude_namespaces', j.exclude_namespaces),
-    nonProduction: patterns(path, 'non_production_namespaces', j.non_production_namespaces),
-  };
+  return parseFilter(j, path);
 }

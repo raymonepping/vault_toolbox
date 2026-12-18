@@ -178,3 +178,13 @@ test('--namespace flows through and the first --addr is used', () => withVault(o
   await main(['clients', '--addr', v.addr, '--addr', 'http://127.0.0.1:1', '--namespace', 'team-a', '--json'], { VAULT_TOKEN: TOKEN }, t.io);
   assert.ok(v.calls.length > 0 && v.calls.every((c) => c.namespace === 'team-a'));
 }));
+
+test('runClientsCommand: filter { raw, name } equals the same filter from a file', () =>
+  withVault({ [CFG]: () => enabled('enable'), [ACT]: () => ({ status: 200, body: raw }) }, async (v) => {
+    const path = new URL('./fixtures/filter.json', import.meta.url).pathname;
+    const base = { env: { VAULT_TOKEN: TOKEN }, addr: [v.addr], timeout: '2000', start: START, end: END, top: 10, csvLocale: 'en' as const, now: NOW };
+    const f = await runClientsCommand({ ...base, filter: path });
+    const m = await runClientsCommand({ ...base, filter: { raw: JSON.parse(readFileSync(path, 'utf8')), name: 'mem-filter.json' } });
+    assert.deepEqual(m.report, f.report);
+    assert.ok(m.report.findings.length > 0);
+  }));

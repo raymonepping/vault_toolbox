@@ -70,3 +70,10 @@ test('suggest threshold compares exactly at the boundary', () => {
   // 7/100*100 is 7.000000000000001 in floats; 7 <= 7 must still hold.
   assert.deepEqual((namespacePrefixes(doc, { suggestThresholdPct: 7, now: NOW }).data as D).suggested_excludes, ['^small/']);
 });
+
+test('diff data carries old_period and new_period', () => {
+  const [a, b] = [load('activity-2025.json'), load('activity-2026.json')];
+  const d = diffClients(a, b, { top: 5, now: NOW }).data as D;
+  assert.deepEqual(d.old_period, { start: a.start_time, end: a.end_time });
+  assert.deepEqual(d.new_period, { start: b.start_time, end: b.end_time });
+});

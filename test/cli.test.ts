@@ -71,3 +71,13 @@ test('human output strips control characters from Vault strings', async () => {
   assert.equal(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(out), false);
   assert.ok(out.includes('\tok'));
 });
+
+test('an unexpected error exits 3 with a one-line message and no stack', async () => {
+  const t = io();
+  t.io.now = () => { throw new Error('boom'); };
+  const code = await main(['consumption', 'count', '--file', 'x.json'], {}, t.io);
+  assert.equal(code, 3);
+  const e = t.err.join('');
+  assert.match(e, /^unexpected error: boom\n$/);
+  assert.equal(e.includes('    at '), false);
+});

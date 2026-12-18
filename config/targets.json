@@ -1,0 +1,4 @@
+{ "targets": [
+  { "id": "key_rotation", "label": "key_rotation", "addrs": ["https://localhost:18701", "https://localhost:18700"],
+    "ca_cert": "../key_rotation/vault-tls/ca-chain.pem", "token_file": ".secrets/reader-token" }
+] }

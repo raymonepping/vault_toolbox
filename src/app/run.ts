@@ -1,8 +1,9 @@
 // Service layer: one function per command, plain typed options in, rendered files out.
 // The CLI and a later HTTP API both call these; nothing here parses argv or prints.
 import { readFileSync } from 'node:fs';
-import { loadFilter } from '../activity/filter.ts';
+import { parseFilter } from '../activity/filter.ts';
 import { InputError, normalizeActivity } from '../activity/normalize.ts';
+import type { Filter } from '../activity/filter.ts';
 import type { ActivityDoc } from '../activity/normalize.ts';
 import { loadConfig, UsageError } from '../config.ts';
 import { exitCode } from '../contract.ts';
@@ -29,24 +30,38 @@ function finish(base: string, report: Report, csv: Rows, locale: Locale, top: nu
   return { report, base, exitCode: exitCode(report), files: { ...renderReportFiles(base, report, { markdown: true, csv, locale, top }), ...extra } };
 }
 
-export function readDoc(file: string): ActivityDoc {
+/** A file path, or an already parsed JSON value with a display name. */
+export type Input = string | { raw: unknown; name: string };
+
+function readJson(input: Input): { raw: unknown; name: string } {
+  if (typeof input !== 'string') return input;
   let text: string;
   try {
-    text = readFileSync(file, 'utf8');
+    text = readFileSync(input, 'utf8');
   } catch (e) {
-    throw new InputError(`${file}: cannot read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+    throw new InputError(`${input}: cannot read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
   }
-  let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    return { raw: JSON.parse(text), name: input };
   } catch {
     // The parser message quotes the input: never echo it.
-    throw new InputError(`${file}: not valid JSON`);
+    throw new InputError(`${input}: not valid JSON`);
   }
-  return normalizeActivity(raw, file);
 }
 
-const need = (cmd: string, name: string, v: string | undefined): string => {
+export function readDoc(input: Input): ActivityDoc {
+  const { raw, name } = readJson(input);
+  return normalizeActivity(raw, name);
+}
+
+export function readFilter(input: Input): Filter {
+  const { raw, name } = readJson(input);
+  return parseFilter(raw, name);
+}
+
+const nameOf = (i: Input): string => (typeof i === 'string' ? i : i.name);
+
+const need = (cmd: string, name: string, v: Input | undefined): Input => {
   if (!v) throw new UsageError(`${cmd}: --${name} is required`);
   return v;
 };
@@ -57,31 +72,31 @@ export async function runDoctorCommand(o: { env: NodeJS.ProcessEnv; addr?: strin
   return finish('doctor', report, {}, 'en', 10);
 }
 
-export interface CountOpts { file?: string; filter?: string; entitlement?: number; top: number; csvLocale: Locale; now: Date }
+export interface CountOpts { file?: Input; filter?: Input; entitlement?: number; top: number; csvLocale: Locale; now: Date }
 
 export async function runConsumptionCount(o: CountOpts): Promise<CommandResult> {
   const file = need('consumption count', 'file', o.file);
   const doc = readDoc(file);
-  const filter = o.filter ? loadFilter(o.filter) : undefined;
-  const report = countClients(doc, { filter, entitlement: o.entitlement, top: o.top, now: o.now, source: file });
+  const filter = o.filter ? readFilter(o.filter) : undefined;
+  const report = countClients(doc, { filter, entitlement: o.entitlement, top: o.top, now: o.now, source: nameOf(file) });
   const d = report.data as Rows;
   return finish('consumption-count', report, { namespaces: d.namespaces!, mounts: d.mounts!, months: d.months! }, o.csvLocale, o.top);
 }
 
-export async function runConsumptionDiff(o: { old?: string; new?: string; filter?: string; top: number; csvLocale: Locale; now: Date }): Promise<CommandResult> {
+export async function runConsumptionDiff(o: { old?: Input; new?: Input; filter?: Input; top: number; csvLocale: Locale; now: Date }): Promise<CommandResult> {
   const oldF = need('consumption diff', 'old', o.old);
   const newF = need('consumption diff', 'new', o.new);
   const [od, nd] = [readDoc(oldF), readDoc(newF)];
-  const filter = o.filter ? loadFilter(o.filter) : undefined;
-  const report = diffClients(od, nd, { filter, top: o.top, now: o.now, oldSource: oldF, newSource: newF });
+  const filter = o.filter ? readFilter(o.filter) : undefined;
+  const report = diffClients(od, nd, { filter, top: o.top, now: o.now, oldSource: nameOf(oldF), newSource: nameOf(newF) });
   return finish('consumption-diff', report, { namespaces: (report.data as any).namespaces }, o.csvLocale, o.top);
 }
 
-export async function runConsumptionNamespaces(o: { file?: string; filter?: string; suggestThresholdPct: number; now: Date }): Promise<CommandResult> {
+export async function runConsumptionNamespaces(o: { file?: Input; filter?: Input; suggestThresholdPct: number; now: Date }): Promise<CommandResult> {
   const file = need('consumption namespaces', 'file', o.file);
   const doc = readDoc(file);
-  const filter = o.filter ? loadFilter(o.filter) : undefined;
-  const report = namespacePrefixes(doc, { suggestThresholdPct: o.suggestThresholdPct, filter, now: o.now, source: file });
+  const filter = o.filter ? readFilter(o.filter) : undefined;
+  const report = namespacePrefixes(doc, { suggestThresholdPct: o.suggestThresholdPct, filter, now: o.now, source: nameOf(file) });
   return finish('consumption-namespaces', report, { prefixes: (report.data as any).prefixes }, 'en', 10);
 }
 
@@ -111,7 +126,7 @@ export function parseWhen(name: 'start' | 'end', v: string): string {
 
 export interface ClientsOpts {
   env: NodeJS.ProcessEnv; addr?: string[]; namespace?: string; timeout?: string;
-  start?: string; end?: string; filter?: string; entitlement?: number; top: number; csvLocale: Locale; now: Date;
+  start?: string; end?: string; filter?: Input; entitlement?: number; top: number; csvLocale: Locale; now: Date;
 }
 
 export async function runClientsCommand(o: ClientsOpts): Promise<CommandResult> {
@@ -121,7 +136,7 @@ export async function runClientsCommand(o: ClientsOpts): Promise<CommandResult> 
   if (Date.parse(start) >= Date.parse(end)) throw new UsageError('--start must be before --end');
   const cfg = loadConfig(o.env, { addr: o.addr, namespace: o.namespace, timeout: o.timeout });
   if (!cfg.token) throw new UsageError('clients needs a token (VAULT_TOKEN_FILE)');
-  const filter = o.filter ? loadFilter(o.filter) : undefined;
+  const filter = o.filter ? readFilter(o.filter) : undefined;
   const { report, export: exp } = await runClients(new VaultClient(cfg.addrs[0]!, cfg), { start, end, filter, entitlement: o.entitlement, top: o.top, now: o.now });
   const d = report.data as Rows;
   const extra = exp ? { [`activity-${start.slice(0, 10)}_${end.slice(0, 10)}.json`]: JSON.stringify(exp, null, 2) + '\n' } : {};

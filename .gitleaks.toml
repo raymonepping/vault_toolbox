@@ -8,4 +8,7 @@ paths = [
   '''\.secrets/''',
   '''reports/''',
   '''\.build/''',
+  '''ui/node_modules/''',
+  '''ui/\.output/''',
+  '''ui/\.nuxt/''',
 ]

@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help test typecheck verify doctor clients consumption live
+.PHONY: help test typecheck verify doctor clients consumption live serve ui-install ui-build ui-dev ui-typecheck ui-test
 
 help: ## List targets
-	@grep -E '^[a-z_]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
+	@grep -E '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
 
 test: ## Run the unit tests
 	npm test
@@ -24,3 +24,21 @@ consumption: ## Consumption export report (ARGS=...)
 
 live: ## Live proof against the key_rotation lab (needs the reader token)
 	./scripts/live.sh
+
+serve: ## Local API on 127.0.0.1:18860 (ARGS=...)
+	node src/cli.ts serve $(ARGS)
+
+ui-install: ## Install the UI packages into ui/node_modules
+	cd ui && npm ci --no-fund --no-audit
+
+ui-build: ## Build the UI into ui/.output/public (served by make serve)
+	cd ui && COPYFILE_DISABLE=1 npx nuxt generate
+
+ui-dev: ## Local development only: serve on 18860 (--dev-ui-port 18861) plus the UI dev server on 18861
+	@node src/cli.ts serve --dev-ui-port 18861 $(ARGS) & pid=$$!; trap 'kill $$pid 2>/dev/null' EXIT INT TERM; cd ui && npm run dev
+
+ui-typecheck: ## vue-tsc over the UI (nuxt typecheck)
+	cd ui && npx nuxt typecheck
+
+ui-test: ui-typecheck ui-build ## Typecheck, build, then Playwright UI tests and axe scan against fake labs on 18862
+	cd ui && npx playwright test

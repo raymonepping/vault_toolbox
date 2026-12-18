@@ -140,3 +140,21 @@ test('a stall in the body phase reports a timeout reason', async () => {
     server.close();
   }
 });
+
+test('a response body over 16 MiB is VaultUnreachable with reason response too large', async () => {
+  const srv = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('"' + 'a'.repeat(17 * 1024 * 1024) + '"');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const addr = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    await assert.rejects(
+      new VaultClient(addr, cfg({ timeoutMs: 5000, retries: 0 })).get('/v1/x'),
+      (e: unknown) => e instanceof VaultUnreachable && e.reason === 'response too large (over 16 MiB)',
+    );
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((r) => srv.close(r));
+  }
+});

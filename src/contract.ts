@@ -31,7 +31,7 @@ export interface Report {
 
 export const SEVERITY_ORDER: Record<Severity, number> = { ok: 0, info: 1, warn: 2, fail: 3 };
 
-const VERSION: string = JSON.parse(
+export const VERSION: string = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ).version;
 

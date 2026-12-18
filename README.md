@@ -30,6 +30,7 @@ make consumption ARGS="count --file activity.json"
 - 0: no `fail` finding.
 - 1: at least one `fail` finding.
 - 2: usage or input error, nothing written.
+- 3: unexpected error (message on stderr, no stack).
 
 Flags, the reader policy and the live proof: `docs/usage.md`.
 Design: `docs/design.md`. Build log: `docs/STATE.md`.

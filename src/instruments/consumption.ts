@@ -146,7 +146,11 @@ export function diffClients(
   }
   const src = (d: ActivityDoc) => `${d.start_time}..${d.end_time}`;
   return makeReport('consumption.diff', { old: opts.oldSource ?? src(oldDoc), new: opts.newSource ?? src(newDoc) }, findings,
-    { summary, namespaces, top_up, top_down, non_production_movers }, opts.now);
+    {
+      summary, namespaces, top_up, top_down, non_production_movers,
+      old_period: { start: oldDoc.start_time, end: oldDoc.end_time },
+      new_period: { start: newDoc.start_time, end: newDoc.end_time },
+    }, opts.now);
 }
 
 const prefixOf = (ns: string): string => {

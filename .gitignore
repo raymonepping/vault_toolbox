@@ -234,3 +234,9 @@ AGENTS.override.md
 .secrets/
 reports/
 .build/
+ui/.output/
+ui/dist
+ui/.nuxt/
+ui/node_modules/
+ui/test-results/
+ui/playwright-report/

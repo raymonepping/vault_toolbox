@@ -9,7 +9,7 @@
 - `https` needs `VAULT_CACERT`. `http` only for `127.0.0.1` or `localhost`.
 - `VAULT_SKIP_VERIFY` set to anything truthy is a usage error.
 
-Exit codes: 0 no `fail`, 1 any `fail`, 2 usage or input error. A write failure with `--out` also exits 2, after stdout was printed.
+Exit codes: 0 no `fail`, 1 any `fail`, 2 usage or input error, 3 unexpected error. A write failure with `--out` also exits 2, after stdout was printed.
 `VAULT_CACERT` must be a readable file. Reports carry `kind`, finding ids `<instrument>.<check>` and subjects
 `<node address>`, `cluster:<name>` or `report`; see `docs/design.md`. `--out` removes this report's old CSV and Markdown files; other files stay.
 
@@ -92,3 +92,14 @@ Needs key_rotation up (`make up` there) and the token above. `make live` runs `s
 
 Findings (exit 1) are data and the run continues; exit 2 from a step stops it. The script prints one
 line per step with its exit code. Exit: 2 usage error, 1 data mismatch, else 0.
+
+## vtbx serve
+
+Local read-only HTTP API on `127.0.0.1:18860`, plus the built UI from `ui/.output/public` when it
+exists (otherwise `GET /` says `UI not built: run make ui-build`). Targets come from the targets
+file. Save is the only write: `POST /api/saved` stores a cached run under `reports/saved/<label>/`.
+Routes, errors and Save rules: `docs/api.md`.
+
+`make ui-dev` is for UI development only: it starts serve with `--dev-ui-port 18861`, which lets
+the Nuxt dev server on 18861 proxy `/api` with the browser's own Host and Origin. Use `make serve`
+otherwise.

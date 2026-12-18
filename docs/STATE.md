@@ -93,3 +93,11 @@ From the final review's can-wait list. Do the first two before `vtbx serve` exis
 - Live harness: `live.sh` treats any exit other than 2 as data; "not comparable" exits 1 like a mismatch; no CLI-level test for that exit; `scripts/same-data.ts` echoes the parser message for its own report files.
 - Tests: no CLI tests for unreachable, `--timeout` or the no-token wiring; the 429 and body-stall tests would not catch the old code; fake-vault timers are not cancelled; one mkdtemp folder is not removed; the diff CSV test checks only the namespace cell.
 - Cosmetics: help grep misses digits and hyphens; VERSION parse is untyped; unused `more` test parameter; `clusterWide` return type; `any` in `consumption()`; usage line indent; a leftover test title.
+
+## Serve: save and static UI (2026-12-18)
+
+- `src/api/saved.ts`: Save, saved list and reader under `reports/saved/<label>/`; `src/api/static.ts`: static UI with SPA fallback and shared realpath containment.
+- `ApiError` lives in `router.ts` (re-exported from `server.ts`), so `runs.ts` and `saved.ts` do not import the server.
+- Responses carry `content-length`; static answers use `ApiResponse.body`.
+- Tests: `test/api-saved.test.ts`; the run-cache eviction test now downloads one of run b's own files.
+- The URL parser folds `/%2e%2e/` before routing, so such a path reaches the SPA fallback and cannot leave `uiDir`.
