@@ -157,6 +157,9 @@ target `key_rotation` from `config/targets.json` with the 24 h reader token.
   on `auth/token/`. That client is the toolbox's own reader token.
 - Seen live: the month table listed 2026-06 to 2026-12 for a one-month window, and 2026-12 showed
   3 clients against a window total of 1. Fixed in the final fix wave: the report window is now the one
-  Vault answered (`clients.window` names both) and the month above the total is a `warn`. Not re-run live.
+  Vault answered (`clients.window` names both) and the month above the total is a `warn`. Re-run live
+  2026-12-18 22:10 UTC after the fix (Health at the same time: healthy, 0 fail, 0 warn, 8 info, 12 ok;
+  the extra info is the token-file permissions check): hero "1 client in 2026-06-01 to 2026-12-31", an `info` naming the
+  requested and answered windows, and `warn` "2026-12 shows 3 clients; the window total is 1."
 - Screenshots: `ui/test-results/live/` (git-ignored).
 
