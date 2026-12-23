@@ -1,5 +1,5 @@
 // Screenshots for the visual review, written to test-results/screens/.
-import { expect, test } from '@playwright/test'
+import { expect, test } from './signed-in.ts'
 import { F } from './root.ts'
 
 const SIZES = [{ width: 1440, height: 900 }, { width: 390, height: 844 }]
@@ -122,3 +122,19 @@ for (const size of SIZES) {
     await page.screenshot({ path: `test-results/screens/consumption-input-error-${size.width}.png`, fullPage: true })
   })
 }
+
+test.describe('signed out', () => {
+  test.use({ signedIn: false })
+  for (const size of SIZES) {
+    test(`screenshot login and login-wrong-key at ${size.width}`, async ({ page }) => {
+      await page.setViewportSize(size)
+      await page.goto('/login')
+      await expect(page.getByLabel('Sign-in key', { exact: true })).toBeFocused()
+      await page.screenshot({ path: `test-results/screens/login-${size.width}.png`, fullPage: true })
+      await page.getByLabel('Sign-in key', { exact: true }).fill('0'.repeat(64))
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await expect(page.getByTestId('login-error')).not.toBeEmpty()
+      await page.screenshot({ path: `test-results/screens/login-wrong-key-${size.width}.png`, fullPage: true })
+    })
+  }
+})

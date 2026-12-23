@@ -8,7 +8,7 @@ import { RunCache } from '../src/api/runs.ts';
 import { startServer } from '../src/api/server.ts';
 import { shownTokenPath, targetEnv } from '../src/api/targets.ts';
 import type { Target } from '../src/api/targets.ts';
-import { call } from './helpers/api.ts';
+import { call, signIn } from './helpers/api.ts';
 import { startFakeVault } from './helpers/fake-vault.ts';
 
 const FAKE_TOKEN = 'hvs.FAKEfakeFAKEfakeFAKEfake';
@@ -42,6 +42,7 @@ before(async () => {
   ];
   writeFileSync(join(root, 'targets.json'), JSON.stringify({ targets }));
   srv = await startServer({ port: 0, root, targetsPath: 'targets.json', now: () => NOW });
+  await signIn(srv.url, root);
 });
 after(async () => { await srv.close(); await v1.close(); await v2.close(); rmSync(root, { recursive: true, force: true }); });
 

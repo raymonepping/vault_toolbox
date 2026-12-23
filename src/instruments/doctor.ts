@@ -29,7 +29,8 @@ function deriveMode(status: number, b: Body): string {
   return status === 200 ? 'active' : healthMode(status);
 }
 const MODE_SEV: Record<string, Severity> = {
-  active: 'ok', standby: 'ok', 'perf-standby': 'ok', 'dr-secondary': 'warn',
+  // A DR secondary is a normal replica role, not a problem.
+  active: 'ok', standby: 'ok', 'perf-standby': 'ok', 'dr-secondary': 'info',
 };
 
 // id is the check name; the instrument prefix is added here.
@@ -77,7 +78,7 @@ async function inspectNode(c: VaultClient, now: Date, fs: Finding[]): Promise<No
   };
   fs.push(mk(addr, 'reachable', 'Reachable', 'ok', `HTTP ${h.status}`, { status: h.status }));
   fs.push(mk(addr, 'mode', 'Mode', MODE_SEV[mode] ?? 'fail', mode, { mode },
-    MODE_SEV[mode] === 'ok' ? undefined : `node is ${mode}`));
+    MODE_SEV[mode] === 'ok' || MODE_SEV[mode] === 'info' ? undefined : `node is ${mode}`));
   if (version) {
     fs.push(mk(addr, 'version', 'Version', 'info', `${version.replace('+ent', '')}${enterprise ? ' Enterprise' : ''}`, { version }));
   }
@@ -119,8 +120,9 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
   let rejected: Finding | undefined;
   await step('token', 'Token', async () => {
     const t = await c.get('/v1/auth/token/lookup-self');
-    if (t.status === 403) {
-      rejected = mk(addr, 'token', 'Token', 'fail', 'token rejected', { status: 403 }, 'check VAULT_TOKEN_FILE or VAULT_TOKEN');
+    // 412: a performance secondary that does not hold this token (tokens are local to a cluster).
+    if (t.status === 403 || t.status === 412) {
+      rejected = mk(addr, 'token', 'Token', 'fail', 'token rejected', { status: t.status }, 'check VAULT_TOKEN_FILE or VAULT_TOKEN');
       return;
     }
     const g = guard(t, 'auth/token/lookup-self', addr, 'token', 'Token');
@@ -177,6 +179,8 @@ function clusterChecks(nodes: NodeInfo[], fs: Finding[]): void {
     const subject = `cluster:${name}`;
     const active = ns.filter((n) => n.mode === 'active').length;
     if (active > 1) fs.push(mk(subject, 'cluster_active', 'Active nodes', 'fail', `split brain: ${plural(active, 'active node')}`, { active }, 'two active nodes in one cluster: stop one and investigate'));
+    // A DR secondary never reports itself active: a cluster made only of them has none by design.
+    else if (active === 0 && ns.every((n) => n.mode === 'dr-secondary')) fs.push(mk(subject, 'cluster_active', 'Active nodes', 'info', 'no active node, as expected on a DR secondary cluster', { active }));
     else if (active === 0) fs.push(mk(subject, 'cluster_active', 'Active nodes', 'fail', 'no active node', { active }, 'check seal state and raft quorum'));
     else fs.push(mk(subject, 'cluster_active', 'Active nodes', 'ok', '1 active node', { active }));
     const versions = [...new Set(ns.map((n) => n.version).filter((v): v is string => v !== null))].sort();
@@ -227,6 +231,12 @@ export async function runDoctor(clients: VaultClient[], opts: { now?: Date; noTo
       if (n.mode === 'sealed' || n.mode === 'not-initialized') continue;
       const key = n.cluster_name ? `cluster:${n.cluster_name}` : n.addr;
       groups.set(key, [...(groups.get(key) ?? []), n]);
+    }
+    // A DR secondary serves no client requests, so it gets no token call.
+    for (const [subject, ns] of groups) {
+      if (!ns.every((n) => n.mode === 'dr-secondary')) continue;
+      groups.delete(subject);
+      findings.push(mk(subject, 'token_scope', 'Token scope', 'info', 'DR secondary cluster: authenticated checks skipped'));
     }
     // Clusters are checked at once; results keep the group order, and the report is sorted after.
     const results = await Promise.all([...groups].map(async ([subject, ns]) => {

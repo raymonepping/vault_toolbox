@@ -46,6 +46,7 @@ node counts come from `report.data`.
 | Clients | `POST /api/run/clients` for a target and window | "`<n>` clients in `<start>` to `<end>`" |
 | Consumption | `POST /api/run/consumption/<mode>` with dropped exports | count "`<n>` clients"; diff "`<old>` to `<new>` clients (+d, +p%)", both signed; namespaces "`<n>` prefixes, `<m>` suggested excludes" |
 | Saved | `GET /api/saved`, `GET /api/saved/<path>` | list "`<n>` saved reports."; a saved report renders like a live one |
+| Login | `GET` and `POST /api/session` | "Sign in to vault_toolbox." (an `h1`: the page has no topbar) |
 
 ## Shell
 
@@ -63,6 +64,23 @@ node counts come from `report.data`.
   keeps 72px free below the content and `scroll-padding-bottom` stops keyboard
   scrolling above the bar.
 - Skip link "Skip to content" first in tab order; `main#main-content`.
+- Sign out: a `secondary-button` at the topbar's right end, after the screen's controls. Below 900px it
+  stays on the title row and the controls wrap under it; below 640px it shows only its icon.
+
+## Login
+
+`/login` has no rail and no topbar (`layout: false`): a 440px column with the brand, the ink hero
+"Sign in to vault_toolbox.", then one glass pane with the form. The field is labelled "Sign-in key"
+above a `type=password`, `autocomplete=off` input (mono), focused on load. Under it: the error in
+`--vg-critical` (`role="alert"`, the input gets `aria-invalid`), then where the key is
+(`.secrets/serve-token` in the toolbox folder; `make open` copies it; do not let the browser save it:
+Chrome ignores `autocomplete=off` on password fields). One ink "Sign in" button, full
+width. Below the pane: "A sign-in lasts 12 hours. Restarting vtbx serve signs every browser out."
+
+- Wrong key: "That key does not match .secrets/serve-token. Copy it again and paste the whole line."
+- Empty field: "Paste the sign-in key first." (never sent).
+- Any `401` from another call sends the browser to `/login?next=<page>`; after sign-in it returns
+  there. `next` must be a path in this app, otherwise Health. A signed-in visit to `/login` goes on to `next`.
 
 ## Typography
 
@@ -128,7 +146,9 @@ Shared by every screen (`app/components/`):
 Screen result views (`HealthResult`, `ClientsResult`, `ConsumptionResult`)
 take `report` (plus `runId` and `files` for downloads), so Saved renders a
 stored report with the same component through `ReportView`. Downloads are one
-row of `secondary-button`s under the evidence, one per rendered file.
+row of `secondary-button`s under the evidence, one per rendered file. Each is a `<button>` that
+fetches the file with the session header and saves it from a blob, so an expired session goes to
+`/login` like any other call.
 
 Buttons: `primary-button` (ink) for Run, one per screen; `secondary-button`
 for Save, downloads, Remove, Copy and mode toggles. Links (saved labels) are
@@ -165,7 +185,8 @@ is in flight. `prefers-reduced-motion` zeroes all of it. No skeleton shimmer.
 ## Accessibility
 
 axe WCAG 2.1 AA: 0 violations on every screen and state (`tests/a11y.spec.ts`),
-at 1440 and 390 wide. `tests/screens.spec.ts` writes the review screenshots
+at 1440 and 390 wide, the login page empty and with the wrong-key error included. Specs import `test`
+from `tests/signed-in.ts`, which signs each context in with the stack's key (read in Node, never logged). `tests/screens.spec.ts` writes the review screenshots
 of every screen and state to `test-results/screens/`. Labels above or beside every control, visible focus
 rings, scrollable regions focusable, `<html lang="en">`, `color-scheme: light`.
 

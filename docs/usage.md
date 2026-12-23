@@ -33,6 +33,7 @@ Writes `doctor.json` and `doctor.md`. Without a token the authenticated checks a
 Nodes are grouped by cluster name. The token, licence, mount and auth checks run once per cluster, on its
 active node, whatever the address order. A cluster that rejects the token while another accepts it gets one
 `info` finding `doctor.token_scope`; if no cluster accepts it, `doctor.token` fails. Repeated addresses count once.
+A DR secondary is `info`, and its cluster skips the token call (one `doctor.token_scope` info says so).
 Results of those checks are in `data.checks`, one entry per cluster with `from` (the node that answered).
 Clusters are checked at once, and so are a cluster's licence, mounts and auth methods. The health, seal and token
 calls of one node run one after another, so a node that hangs after answering health can cost up to three timeout
@@ -133,9 +134,23 @@ Flags:
 - `--dev-ui-port N`: for `make ui-dev` only. Also accepts Host and Origin from the Nuxt dev server
   on that port, so it can proxy `/api`. Use plain `make serve` otherwise.
 
-Trust boundary: the API has no authentication. The Host and Origin guard stops other browser
-origins, but not another local user or local process on the same machine, so run `vtbx serve` only
-on a single-user machine, never on a shared jump host.
+Sign-in: every `/api` route except `GET /api/health` and `/api/session` needs a session. The key is
+`.secrets/serve-token` in the repo root: 64 hex characters, created on first start with mode 600.
+Serve prints the file's path, never the key. A key file readable by group or others, empty or
+malformed stops serve with exit 2 (`chmod 600 <path>`, or delete it to get a new key). `make open`
+(macOS) copies the key to the clipboard and opens `/login` on port 18860 (`make open VTBX_PORT=N` for
+another); paste it there. The key stays on the clipboard and Universal Clipboard may sync it to your
+other Apple devices: copy something else after you paste. The UI keeps the session id in the
+browser's localStorage for this origin and sends it as the `X-Vtbx-Session` header; it lasts 12 hours,
+held in memory (a restart signs everyone out; at most 32 sessions). The key is read at start: a restart picks up a replaced key. In the UI, a page
+that gets `401` (no session, or an expired one) goes to `/login` and back after sign-in, downloads included;
+Sign out sits in the topbar.
+
+Trust boundary: the Host and Origin guard stops other browser origins, and the key stops other
+local accounts and processes that cannot read a mode-600 file. The session is origin-scoped: browsers
+share cookies across every port of a host, but localStorage only with the same scheme, host and port,
+so a page on another local port cannot read it. Root can read the key file. Traffic is plain
+HTTP on loopback, so this is not protection against an attacker with root or a debugger on the host.
 
 ### Targets file
 

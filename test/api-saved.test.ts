@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startServer } from '../src/api/server.ts';
-import { call } from './helpers/api.ts';
+import { call, signIn } from './helpers/api.ts';
 import { startFakeVault } from './helpers/fake-vault.ts';
 
 const NOW = new Date('2026-12-18T10:00:00Z');
@@ -27,6 +28,13 @@ const healthy = {
   '/v1/sys/internal/counters/activity': () => ({ status: 200, body: ACT }),
 };
 
+const IMPORTMAP = '{"imports":{"#entry":"/assets/app.js"}}';
+const CONFIG = 'window.__NUXT__={};window.__NUXT__.config={app:{buildId:"b1"}}';
+const DATA = '[{"state":1}]';
+const INDEX = `<!doctype html><title>ui</title><script type="importmap">${IMPORTMAP}</script>`
+  + '<script type="module" src="/assets/app.js" crossorigin></script>'
+  + `<script>${CONFIG}</script><script type="application/json" data-nuxt-data="nuxt-app" id="__NUXT_DATA__">${DATA}</script>`;
+
 let v: Awaited<ReturnType<typeof startFakeVault>>;
 let srv: Awaited<ReturnType<typeof startServer>>;
 let bare: Awaited<ReturnType<typeof startServer>>;
@@ -35,7 +43,7 @@ before(async () => {
   writeFileSync(join(root, 'tok'), 'hvs.FAKEfakeFAKEfakeFAKEfake\n');
   writeFileSync(join(root, 'targets.json'), JSON.stringify({ targets: [{ id: 'lab', label: 'Lab', addrs: [v.addr], token_file: 'tok' }] }));
   mkdirSync(join(uiDir, 'assets'), { recursive: true });
-  writeFileSync(join(uiDir, 'index.html'), '<!doctype html><title>ui</title>');
+  writeFileSync(join(uiDir, 'index.html'), INDEX);
   writeFileSync(join(uiDir, 'assets', 'app.js'), 'export {};');
   writeFileSync(join(uiDir, 'assets', 'logo.png'), PNG);
   writeFileSync(join(uiDir, 'assets', 'blob.xyz'), 'x');
@@ -43,6 +51,8 @@ before(async () => {
   symlinkSync(join(root, 'secret.txt'), join(uiDir, 'assets', 'leak.txt'));
   srv = await startServer({ port: 0, root, targetsPath: 'targets.json', uiDir, now: () => NOW });
   bare = await startServer({ port: 0, root, targetsPath: 'targets.json', now: () => NOW });
+  await signIn(srv.url, root);
+  await signIn(bare.url, root);
 });
 after(async () => {
   await srv.close(); await bare.close(); await v.close();
@@ -215,6 +225,23 @@ describe('saved reads', () => {
 });
 
 describe('static ui', () => {
+  test('every response is nosniff and no-referrer; html gets a CSP hashing only its own runnable inline scripts', async () => {
+    const sha = (t: string) => `'sha256-${createHash('sha256').update(t).digest('base64')}'`;
+    for (const p of ['/', '/health', '/assets/app.js', '/api/health', '/api/nope']) {
+      const h = (await call(srv.url, 'GET', p)).headers;
+      assert.equal(h['x-content-type-options'], 'nosniff', p);
+      assert.equal(h['referrer-policy'], 'no-referrer', p);
+      assert.match(String(h['content-security-policy']), /frame-ancestors 'none'/, p);
+    }
+    const c = String((await call(srv.url, 'GET', '/health')).headers['content-security-policy']);
+    assert.equal(c, `default-src 'self'; script-src 'self' ${sha(IMPORTMAP)} ${sha(CONFIG)}; style-src 'self'; img-src 'self' data: blob:; `
+      + "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    assert.ok(!c.includes(sha(DATA)), 'a JSON data block never runs, so it gets no hash');
+    // API answers are data, never a page: nothing may load from them.
+    assert.equal((await call(srv.url, 'GET', '/api/health')).headers['content-security-policy'], "default-src 'none'; frame-ancestors 'none'");
+  });
+
+
   test('serves index.html at / and for /health (SPA fallback)', async () => {
     for (const p of ['/', '/health', '/a/b/c']) {
       const r = await call(srv.url, 'GET', p);

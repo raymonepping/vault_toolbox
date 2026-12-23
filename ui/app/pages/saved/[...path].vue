@@ -27,7 +27,7 @@ watch(path, async (p) => {
   <div class="saved-report">
     <Teleport defer to="#topbar-actions">
       <NuxtLink to="/saved" class="secondary-button"><ArrowLeft class="icon" aria-hidden="true" />All saved</NuxtLink>
-      <a class="secondary-button" :href="`/api/saved/${path}`" :download="path.split('/').pop()"><Download class="icon" aria-hidden="true" />Report JSON</a>
+      <button type="button" class="secondary-button" @click="useApi().downloadSaved(path)"><Download class="icon" aria-hidden="true" />Report JSON</button>
     </Teleport>
     <VerdictHero v-if="failure" sentence="This saved report did not open." :detail="failure.message" />
     <ReportView v-else-if="report" :report="report" :label="label" />

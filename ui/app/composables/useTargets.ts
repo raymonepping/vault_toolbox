@@ -11,9 +11,9 @@ export function useTargets() {
 
   async function load() {
     if (targets.value) return
+    error.value = null // a 401 from before sign-in must not show while the list reloads
     try {
       targets.value = await useApi().targets()
-      error.value = null
       if (!selected.value) selectedId.value = targets.value[0]?.id ?? ''
     } catch (e) {
       error.value = isApiFailure(e) ? e : { kind: 'internal', message: String(e) }

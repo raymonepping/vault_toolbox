@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { expect, test } from './signed-in.ts'
 import type { Page } from '@playwright/test'
 
 // Targets come from tests/stack.ts. harbor_lab has three addresses: its first answers 190 clients
@@ -80,12 +81,43 @@ test('export download has the dated file name', async ({ page }) => {
   await page.getByLabel('End (UTC)').fill('2026-11-30')
   await run(page).click()
   await expect(hero(page).getByRole('heading')).toContainText('190 clients')
-  const link = page.getByRole('link', { name: 'activity-2025-12-01_2026-11-30.json' })
-  await expect(link).toHaveAttribute('href', /^\/api\/runs\/[0-9a-f]{32}\/files\/activity-2025-12-01_2026-11-30\.json$/)
-  await expect(page.getByRole('link', { name: 'clients.md' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'clients-namespaces.csv' })).toBeVisible()
-  const [dl] = await Promise.all([page.waitForEvent('download'), link.click()])
+  const button = page.getByRole('button', { name: 'activity-2025-12-01_2026-11-30.json' })
+  await expect(page.getByRole('button', { name: 'clients.md' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'clients-namespaces.csv' })).toBeVisible()
+  // The file is fetched with the session header (never a URL token), then saved from a blob.
+  const [req, dl] = await Promise.all([
+    page.waitForRequest((r) => /\/api\/runs\/[0-9a-f]{32}\/files\/activity-2025-12-01_2026-11-30\.json$/.test(r.url())),
+    page.waitForEvent('download'),
+    button.click(),
+  ])
+  expect(/^[0-9a-f]{64}$/.test(req.headers()['x-vtbx-session'] ?? '')).toBe(true) // a boolean: never print the id
+  expect(new URL(req.url()).search).toBe('')
   expect(dl.suggestedFilename()).toBe('activity-2025-12-01_2026-11-30.json')
+  expect(dl.url()).toMatch(/^blob:/)
+  const direct = await page.request.get(req.url(), { headers: { 'x-vtbx-session': req.headers()['x-vtbx-session']! } })
+  expect(readFileSync((await dl.path())!).equals(await direct.body())).toBe(true)
+})
+
+test('a failed download says so in the toast and stays on the page', async ({ page }) => {
+  await pick(page, 'harbor')
+  await run(page).click()
+  await expect(hero(page).getByRole('heading')).toContainText('190 clients')
+  await page.route('**/api/runs/*/files/*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { kind: 'internal', message: 'boom' } }) }))
+  await page.getByRole('button', { name: 'clients.md' }).click()
+  await expect(page.getByTestId('toast')).toHaveText('Download failed: boom')
+  await expect(page).toHaveURL(/\/clients$/)
+})
+
+test('a download whose session has expired goes to /login and saves nothing', async ({ page }) => {
+  await pick(page, 'harbor')
+  await run(page).click()
+  await expect(hero(page).getByRole('heading')).toContainText('190 clients')
+  await page.evaluate(() => localStorage.setItem('vtbx_session', 'a'.repeat(64)))
+  let downloads = 0
+  page.on('download', () => { downloads++ })
+  await page.getByRole('button', { name: 'clients.md' }).click()
+  await expect(page).toHaveURL(/\/login\?next=(%2F|\/)clients$/)
+  expect(downloads).toBe(0)
 })
 
 test('entitlement adds the engine finding', async ({ page }) => {

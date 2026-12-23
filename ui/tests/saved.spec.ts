@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './signed-in.ts'
 import type { Page } from '@playwright/test'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { F, STACK_ROOT } from './root.ts'
 
@@ -32,6 +32,10 @@ test('save a health run, then it appears under its label in Saved and opens with
   await expect(page.getByTestId('verdict').getByRole('heading')).toHaveText(sentence.replace(/^.*? (has|needs|is)/, 'Harbor_Monday $1'))
   await expect(page.getByTestId('run')).toHaveCount(0)
   await expect(page.getByRole('navigation', { name: 'Downloads' })).toHaveCount(0)
+  // Report JSON is fetched with the session header and saved under its own file name.
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Report JSON' }).click()])
+  expect(dl.suggestedFilename()).toMatch(/^doctor.*\.json$/)
+  expect(JSON.parse(readFileSync((await dl.path())!, 'utf8')).kind).toBe('doctor')
 })
 
 test('save a consumption run: the notice and the saved file list show no export', async ({ page }) => {
@@ -42,7 +46,8 @@ test('save a consumption run: the notice and the saved file list show no export'
   await expect(page.getByTestId('verdict').getByRole('heading')).toContainText('clients')
   await save(page, 'usage')
   await expect(page.getByTestId('toast')).toHaveText('Saved to reports/saved/usage/')
-  const { saved } = await (await page.request.get('/api/saved')).json()
+  const id = await page.evaluate(() => localStorage.getItem('vtbx_session') ?? '')
+  const { saved } = await (await page.request.get('/api/saved', { headers: { 'x-vtbx-session': id } })).json()
   const mine = saved.filter((s: { label: string }) => s.label === 'usage')
   expect(mine).toHaveLength(1)
   expect(mine[0].kind).toBe('consumption.count')

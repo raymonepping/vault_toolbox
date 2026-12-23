@@ -1,5 +1,7 @@
 .DEFAULT_GOAL := help
-.PHONY: help test typecheck verify doctor clients consumption live serve ui-install ui-build ui-dev ui-typecheck ui-test
+# Port make open points at; match it to make serve ARGS="--port N" when you change that.
+VTBX_PORT ?= 18860
+.PHONY: help test typecheck verify doctor clients consumption live serve open ui-install ui-build ui-dev ui-typecheck ui-test
 
 help: ## List targets
 	@grep -E '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -27,6 +29,9 @@ live: ## Live proof against the key_rotation lab (needs the reader token)
 
 serve: ## Local API on 127.0.0.1:18860 (ARGS=...)
 	node src/cli.ts serve $(ARGS)
+
+open: ## macOS: copy the sign-in key to the clipboard and open the login page (VTBX_PORT=18860)
+	pbcopy < .secrets/serve-token && open http://127.0.0.1:$(VTBX_PORT)/login
 
 ui-install: ## Install the UI packages into ui/node_modules
 	cd ui && npm ci --no-fund --no-audit

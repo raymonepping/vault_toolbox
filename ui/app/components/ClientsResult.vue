@@ -9,7 +9,7 @@ const props = defineProps<{
   report: Report
   /** Target label for the hero sentence. */
   label: string
-  /** With runId and files: download links for the run's rendered files. */
+  /** With runId and files: download buttons for the run's rendered files. */
   runId?: string
   files?: string[]
 }>()
@@ -59,7 +59,7 @@ const nsCols = [{ key: 'namespace', label: 'Namespace', mono: true }, ...CLIENT_
 const mountCols = [{ key: 'namespace', label: 'Namespace', mono: true }, { key: 'mount_path', label: 'Mount', mono: true }, { key: 'mount_type', label: 'Type' }, ...CLIENT_COLS]
 const monthCols = [{ key: 'month', label: 'Month' }, { key: 'clients', label: 'Clients', numeric: true }, { key: 'new_clients', label: 'New clients', numeric: true }]
 const months = computed(() => (data.value.months ?? []).map((m) => ({ ...m, month: m.timestamp.slice(0, 7) })))
-const { fileUrl } = useApi()
+const { downloadFile } = useApi()
 </script>
 
 <template>
@@ -78,9 +78,9 @@ const { fileUrl } = useApi()
       <CountsTable v-if="months.length" title="Clients by month" noun="month" :rows="months" :columns="monthCols" />
     </template>
     <nav v-if="runId && files?.length" class="downloads" aria-label="Downloads">
-      <a v-for="f in files" :key="f" class="secondary-button" :href="fileUrl(runId, f)" :download="f">
+      <button v-for="f in files" :key="f" type="button" class="secondary-button" @click="downloadFile(runId, f)">
         <Download class="downloads__icon" aria-hidden="true" />{{ f }}
-      </a>
+      </button>
     </nav>
   </div>
 </template>

@@ -30,7 +30,8 @@ make consumption ARGS="count --file activity.json"
 ```sh
 make ui-install   # once
 make ui-build
-make serve        # open http://127.0.0.1:18860
+make serve        # prints the sign-in key file path
+make open         # macOS: copies the key, opens the login page
 ```
 
 `make serve` runs `vtbx serve`: a read-only API on `127.0.0.1:18860` that also serves the built UI.
@@ -42,7 +43,8 @@ Four screens:
 - Saved: reports you saved, read-only.
 
 Every result has downloads; Save writes the run's report files to `reports/saved/<label>/`.
-Run it only on a single-user machine: see `docs/usage.md`, vtbx serve.
+Sign in with the key in `.secrets/serve-token` (created on first start, mode 600); the UI keeps the session in this origin's localStorage and sends it as a header, never a cookie.
+Other local accounts cannot read a mode-600 key, root can: see `docs/usage.md`, vtbx serve.
 
 `make help` lists targets. `make verify` runs tests, typecheck and gitleaks.
 

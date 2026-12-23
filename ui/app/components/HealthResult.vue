@@ -9,7 +9,7 @@ const props = defineProps<{
   report: Report
   /** Target label for the hero sentence. */
   label: string
-  /** With runId and files: download links for the run's rendered files. */
+  /** With runId and files: download buttons for the run's rendered files. */
   runId?: string
   files?: string[]
 }>()
@@ -58,7 +58,7 @@ const attention = (p: Pane) => {
 }
 const version = (n: NodeInfo) => n.version ? `${n.version.replace('+ent', '')}${n.enterprise ? ' Enterprise' : ''}` : 'unknown'
 const skew = (n: NodeInfo) => (n.skew_s === null ? 'unknown' : `${n.skew_s} s`)
-const { fileUrl } = useApi()
+const { downloadFile } = useApi()
 </script>
 
 <template>
@@ -105,9 +105,9 @@ const { fileUrl } = useApi()
     </section>
 
     <nav v-if="runId && files?.length" class="downloads" aria-label="Downloads">
-      <a v-for="f in files" :key="f" class="secondary-button" :href="fileUrl(runId, f)" :download="f">
+      <button v-for="f in files" :key="f" type="button" class="secondary-button" @click="downloadFile(runId, f)">
         <Download class="downloads__icon" aria-hidden="true" />{{ f }}
-      </a>
+      </button>
     </nav>
   </div>
 </template>

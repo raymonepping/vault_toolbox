@@ -5,7 +5,10 @@ Base `http://127.0.0.1:18860/api`, loopback only. JSON in and out. Every respons
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /api/health` | | `{ ok, version }` |
+| `GET /api/health` | | `{ ok, version }` (open) |
+| `GET /api/session` | | `{ signed_in }` (open) |
+| `POST /api/session` | `{ key }` | `200 { session }` (64 hex); a wrong key is `401` (open) |
+| `DELETE /api/session` | | `204`, revokes the header's session; safe to repeat (open) |
 | `GET /api/targets` | | `{ targets: [{ id, label, addrs, token, token_file_open? }] }`, `token` is `present` or `missing`; `token_file_open: true` when group or others can read the token file (stat only) |
 | `POST /api/run/doctor` | `{ target }` | run result |
 | `POST /api/run/clients` | `{ target, addr?, start?, end?, filter?, entitlement? }` | run result |
@@ -16,6 +19,26 @@ Base `http://127.0.0.1:18860/api`, loopback only. JSON in and out. Every respons
 | `POST /api/saved` | `{ label, run_id }` | `{ path }`, relative to `reports/saved/` |
 | `GET /api/saved` | | `{ saved: [{ path, kind, label, generated_at }] }`, newest first |
 | `GET /api/saved/<label>/<file>.json` | | the saved report JSON |
+
+## Sign-in
+
+Every route above except `GET /api/health` and `/api/session`, and any other `/api` path, answers
+`401 {"error":{"kind":"unauthorized","message":"Sign in first."}}` without a valid session. A request
+carries its session as the header `X-Vtbx-Session: <64 hex>`; cookies are ignored. The check runs after
+the Host and Origin guard, so a forged Host is `403` even with a valid session. `POST /api/session`
+compares the key in constant time and returns a new session id; it sets no cookie. Its body is capped at
+1 KiB (`413` above), since it is open to clients without a session. Sessions are in
+memory, last 12 hours, at most 32 (oldest dropped). The key is the
+mode-600 file `.secrets/serve-token`, read at start; a restart picks up a new key. Static UI files stay open.
+
+Every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. An HTML page gets:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-...'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+
+`script-src` lists one hash per inline script in that file (`application/json` blocks excepted), computed
+when the file is served. Every other response gets `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
 
 ## Runs and the cache
 
@@ -60,8 +83,8 @@ comes from the extension (html, js, mjs, css, json, svg, png, woff2, ico, txt, m
 
 ## Errors and guard
 
-Error body: `{ error: { kind: 'usage' | 'input' | 'not_found' | 'internal', message } }`.
-`400` usage or input, `403` guard, `404` unknown path, target, run or file, `405` wrong method,
+Error body: `{ error: { kind: 'usage' | 'input' | 'not_found' | 'internal' | 'unauthorized', message } }`.
+`400` usage or input, `401` unauthorized (no valid session, see Sign-in), `403` guard, `404` unknown path, target, run or file, `405` wrong method,
 `413` body over 65 MiB (refused from `Content-Length` before reading when it is declared), `415` POST without `application/json`, `500` message `unexpected error`
 (details on stderr only). An upload the client drops mid-body ends quietly, with no stack on stderr.
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type { ApiResponse } from './router.ts';
@@ -23,6 +24,16 @@ export async function resolveInside(base: string, parts: string[]): Promise<{ fi
   }
 }
 
+// Only the page's own inline scripts may run: Nuxt's importmap and its config (which holds the build id,
+// so the hashes are taken from the file as served, never hard-coded). A JSON data block never runs.
+export function pageCsp(html: string): string {
+  const hashes = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    .filter(([, attrs]) => !/\bsrc\s*=/i.test(attrs!) && !/\btype\s*=\s*["']?application\/json/i.test(attrs!))
+    .map(([, , body]) => ` 'sha256-${createHash('sha256').update(body!).digest('base64')}'`);
+  return `default-src 'self'; script-src 'self'${hashes.join('')}; style-src 'self'; img-src 'self' data: blob:; `
+    + "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+}
+
 const notFound: ApiResponse = { status: 404, text: 'not found' };
 
 export async function serveStatic(uiDir: string | undefined, parts: string[]): Promise<ApiResponse> {
@@ -31,5 +42,9 @@ export async function serveStatic(uiDir: string | undefined, parts: string[]): P
   if ('miss' in r && r.miss === 'outside') return notFound;
   if ('miss' in r) r = await resolveInside(uiDir, ['index.html']); // SPA fallback
   if ('miss' in r) return notFound;
-  return { status: 200, body: await readFile(r.file), headers: { 'content-type': contentType(r.file) } };
+  const body = await readFile(r.file);
+  const type = contentType(r.file);
+  const headers: Record<string, string> = { 'content-type': type };
+  if (type.startsWith('text/html')) headers['content-security-policy'] = pageCsp(body.toString('utf8'));
+  return { status: 200, body, headers };
 }

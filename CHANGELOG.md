@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 - 2026-12-19
+
+- `vtbx serve` sign-in: a key file `.secrets/serve-token` (mode 600, created on first start) and a session sent as the
+  `X-Vtbx-Session` header (12 h, 32 sessions, in memory). No cookie: browsers share cookies across ports, so the UI
+  keeps the session in origin-scoped localStorage. Every `/api` route except `GET /api/health` and `/api/session` is `401`
+  without a session; the Host and Origin guard still runs first. Serve prints the key file path, never the key.
+  `make open` (macOS) copies the key and opens the login page.
+- UI: a `/login` screen (one ink hero, a password-type key field with its label above, the error inline under it)
+  and Sign out in the topbar. Any `401` sends the browser to `/login?next=<page>` and back after sign-in. Downloads are buttons that fetch with
+  the header and save from a blob.
+- `vtbx serve` sends `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` on every response. Pages get a
+  Content-Security-Policy that lets only their own inline scripts run (sha256 hashes taken from the served file);
+  API answers get `default-src 'none'`.
+- doctor: a DR secondary is `info` and gets no token call (one `token_scope` info says so), and a cluster of only DR
+  secondaries is not a missing-active failure. A `412` on the token call means the token is not on that cluster.
+
 ## 0.2.0 - 2026-12-18
 
 - `vtbx serve` (`make serve`): local read-only HTTP API on `127.0.0.1:18860` over the three instruments.

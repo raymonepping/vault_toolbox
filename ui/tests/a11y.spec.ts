@@ -1,6 +1,6 @@
 // axe-core WCAG 2.1 A/AA scan of every screen and state (Arcanium's a11y.spec.ts pattern).
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './signed-in.ts'
 import { F } from './root.ts'
 import type { Page } from '@playwright/test'
 
@@ -119,3 +119,21 @@ for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) 
     expect(found).toEqual([])
   })
 }
+
+// Login: empty and with the wrong-key error, signed out.
+test.describe('signed out', () => {
+  test.use({ signedIn: false })
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    test(`login has 0 axe WCAG 2.1 AA violations at ${size.width}`, async ({ page }) => {
+      await page.setViewportSize(size)
+      const found: string[] = []
+      await page.goto('/login')
+      for (const v of await scan(page)) found.push(`login empty: ${v}`)
+      await page.getByLabel('Sign-in key', { exact: true }).fill('0'.repeat(64))
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await expect(page.getByTestId('login-error')).not.toBeEmpty()
+      for (const v of await scan(page)) found.push(`login wrong key: ${v}`)
+      expect(found).toEqual([])
+    })
+  }
+})

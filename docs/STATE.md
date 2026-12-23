@@ -163,3 +163,23 @@ target `key_rotation` from `config/targets.json` with the 24 h reader token.
   requested and answered windows, and `warn` "2026-12 shows 3 clients; the window total is 1."
 - Screenshots: `ui/test-results/live/` (git-ignored).
 
+## Sign-in (0.3.0)
+
+Status: built; task reviews and both final whole-branch review rounds clean. `make verify` 222/222, `make ui-test` 94/94 (2026-12-23). The cross-port cookie finding is fixed by Task 3: the session is the `X-Vtbx-Session` header, kept in origin-scoped localStorage (Raymon's ruling, 2026-12-19). Live check against a running serve passed on 2026-12-23: the open routes, the `401`s, the forged-Host `403`, a cookie-only `401`, the CSP, `nosniff` and `no-referrer`, and no `Set-Cookie`. A live sign-in with the real key also passed: `200` with a 64-hex session and no `Set-Cookie`, `signed_in: true`, targets `200` with the header, sign-out `204`, then `401`.
+
+### Lab runs (2026-12-19 to 2026-12-23)
+
+Each lab started with `make up`. A reader token was minted from the `vault-toolbox-reader` policy (vault_reference: a `tf-admin` token role; vault_sync and vault_balancing: a regenerated root, revoked after, policy deleted). The lab was stopped after the run. Reports are in `reports/labs/<lab>/` (not committed).
+
+| Lab | Nodes | Clusters | Doctor | Clients (Vault widened the window to 2026-06 to 2026-12) |
+| --- | --- | --- | --- | --- |
+| vault_reference | 10 | 4 (seal, primary, PR, DR) | 0 fail | 1 (2026-12 alone shows 7; the month-above-total warn fired) |
+| vault_sync | 4 | 2 | 0 warn, 0 fail | 5 (1 entity, 3 non-entity, 1 secret sync) |
+| vault_dance | 4 | 2 | 0 fail (no token) | not counted: root needs two custodians' PGP passphrases at a keyboard |
+| vault_balancing | 12 | 7 (3 seals, ams, fra PR, dub DR) | 0 warn, 0 fail | 4 (1 entity, 3 non-entity) |
+
+The runs found a doctor gap, now fixed: DR secondaries were `warn` and got a token call (HTTP 400), and a performance secondary's `412` was a `warn`. DR secondaries are now `info` and skip the token call; a `412` counts as a token not valid on that cluster.
+
+- API (Task 1): `src/api/session.ts` owns the key file `.secrets/serve-token`, the in-memory sessions and `/api/session`; `server.ts` checks the `X-Vtbx-Session` header (never a cookie) after the Host and Origin guard.
+- UI (Task 2): `ui/app/pages/login.vue` (no layout, one ink hero, key form), Sign out in the topbar, `useApi` gains `session`, `signIn`, `signOut`, keeps the session id in localStorage `vtbx_session`, sends it on every call, drops it and goes to `/login?next=<page>` on any other `401`. Downloads (`downloadFile`, `downloadSaved`) fetch with the header and save from a blob URL.
+- Tests: `ui/tests/signed-in.ts` signs every Playwright context in with the temp stack's key (read in Node, posted with `fetch`, so it never enters a trace) and seeds the session id through `storageState` localStorage; `test.use({ signedIn: false })` starts signed out. `ui/tests/signin.spec.ts` covers redirect and return, wrong key, sign-out revoking the session on the server, a stale stored session going to `/login` and recovering, the field's type and label, and `next` validation; `clients.spec.ts` checks a download sends the header and saves the same bytes, and that an expired session on a download goes to `/login`; axe covers `/login` at 1440 and 390.

@@ -81,7 +81,7 @@ test('mode derives from body: standby, perf-standby, dr-secondary, sealed, unini
   const cases: Array<[Record<string, unknown>, number, string, string]> = [
     [{ standby: true }, 200, 'standby', 'ok'],
     [{ standby: true, performance_standby: true }, 200, 'perf-standby', 'ok'],
-    [{ replication_dr_mode: 'secondary' }, 472, 'dr-secondary', 'warn'],
+    [{ replication_dr_mode: 'secondary' }, 472, 'dr-secondary', 'info'],
     [{ sealed: true }, 503, 'sealed', 'fail'],
     [{ initialized: false }, 501, 'not-initialized', 'fail'],
     [{}, 530, 'removed', 'fail'],
@@ -127,6 +127,19 @@ test('cluster checks: split brain, zero active, version mismatch, two clusters o
   r = await run([node(), node({ cluster_name: 'c2' })]);
   const cl = r.report.findings.filter((f) => f.subject.startsWith('cluster:'));
   assert.ok(cl.length >= 2 && cl.every((f) => f.severity === 'ok'));
+});
+
+test('a cluster of only DR secondaries expects no active node; a DR secondary mixed with a plain standby does not', async () => {
+  const dr = { replication_dr_mode: 'secondary' };
+  let r = await run([node(dr, 472), node({ ...dr, standby: true }, 472)]);
+  let f = find(r.report.findings, 'cluster_active', 'cluster:c1')!;
+  assert.equal(f.severity, 'info');
+  assert.match(f.detail, /DR secondary cluster/);
+  assert.equal(f.evidence.active, 0);
+  r = await run([node(dr, 472), node({ standby: true })]);
+  f = find(r.report.findings, 'cluster_active', 'cluster:c1')!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /no active/);
 });
 
 test('token: short ttl warn, non-expiring info, 403 fail; cluster-wide checks run once on active node', async () => {
@@ -311,4 +324,24 @@ test('every doctor id is doctor.<snake_case> and every subject is a node, cluste
     assert.match(f.id, /^doctor\.[a-z][a-z0-9_]*$/);
     assert.ok(vs.some((v) => v.addr === f.subject) || f.subject.startsWith('cluster:') || f.subject === 'report', f.subject);
   }
+});
+
+test('a DR secondary cluster gets no token call: one token_scope info, no warn', async () => {
+  let calls = 0;
+  const dr = node({ cluster_name: 'c2', replication_dr_mode: 'secondary' }, 472,
+    { '/v1/auth/token/lookup-self': () => { calls++; return { status: 400 }; } });
+  const r = await run([node(), dr]);
+  assert.equal(calls, 0);
+  assert.equal(r.report.findings.some((f) => f.severity === 'warn' || f.severity === 'fail'), false);
+  const scope = find(r.report.findings, 'token_scope', 'cluster:c2')!;
+  assert.equal(scope.severity, 'info');
+  assert.equal(scope.detail, 'DR secondary cluster: authenticated checks skipped');
+  assert.equal(find(r.report.findings, 'mode', r.vs[1].addr)!.hint, undefined);
+  assert.equal((r.report.data as any).checks.length, 1);
+});
+
+test('412 from a performance secondary counts as a token not valid on that cluster', async () => {
+  const r = await run([node(), node({ cluster_name: 'c2' }, 200, { '/v1/auth/token/lookup-self': () => ({ status: 412 }) })]);
+  assert.equal(r.report.findings.some((f) => f.severity === 'warn' || f.severity === 'fail'), false);
+  assert.equal(find(r.report.findings, 'token_scope', 'cluster:c2')!.detail, 'token not valid on this cluster; authenticated checks skipped');
 });

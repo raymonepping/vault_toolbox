@@ -68,7 +68,7 @@ async function copy(pattern: string) {
     setTimeout(() => { if (copied.value === pattern) copied.value = '' }, 2000)
   } catch { copied.value = ''; copyFailed.value = true }
 }
-const { fileUrl } = useApi()
+const { downloadFile } = useApi()
 </script>
 
 <template>
@@ -112,9 +112,9 @@ const { fileUrl } = useApi()
     </template>
 
     <nav v-if="runId && files?.length" class="downloads" aria-label="Downloads">
-      <a v-for="f in files" :key="f" class="secondary-button" :href="fileUrl(runId, f)" :download="f">
+      <button v-for="f in files" :key="f" type="button" class="secondary-button" @click="downloadFile(runId, f)">
         <Download class="excludes__icon" aria-hidden="true" />{{ f }}
-      </a>
+      </button>
     </nav>
   </div>
 </template>

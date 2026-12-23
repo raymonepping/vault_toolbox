@@ -12,7 +12,7 @@ import { createRouter } from '../src/api/router.ts';
 import type { Router } from '../src/api/router.ts';
 import { startServer } from '../src/api/server.ts';
 import { loadTargets, targetEnv, tokenState } from '../src/api/targets.ts';
-import { call } from './helpers/api.ts';
+import { call, sessionId, signIn } from './helpers/api.ts';
 
 const FAKE_TOKEN = 'hvs.FAKEfakeFAKEfakeFAKEfake';
 const root = mkdtempSync(join(tmpdir(), 'vtbx-api-'));
@@ -33,7 +33,7 @@ const testRoutes = (r: Router): void => {
 };
 
 let srv: Awaited<ReturnType<typeof startServer>>;
-before(async () => { srv = await startServer({ port: 0, root, targetsPath: 'targets.json', extraRoutes: testRoutes }); });
+before(async () => { srv = await startServer({ port: 0, root, targetsPath: 'targets.json', extraRoutes: testRoutes }); await signIn(srv.url, root); });
 after(async () => { await srv.close(); rmSync(root, { recursive: true, force: true }); });
 
 describe('server', () => {
@@ -108,7 +108,7 @@ describe('server', () => {
     assert.equal(r.status, 413);
     const status = await new Promise<number>((done, bad) => {
       const u = new URL(srv.url);
-      const req = request({ host: u.hostname, port: u.port, method: 'POST', path: '/api/_post', headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); done(res.statusCode ?? 0); });
+      const req = request({ host: u.hostname, port: u.port, method: 'POST', path: '/api/_post', headers: { 'content-type': 'application/json', 'x-vtbx-session': sessionId(srv.url) } }, (res) => { res.resume(); done(res.statusCode ?? 0); });
       req.on('error', bad);
       const chunk = Buffer.alloc(1024 * 1024, 0x20);
       for (let i = 0; i < 66; i++) req.write(chunk);
@@ -125,7 +125,7 @@ describe('server', () => {
     try {
       await new Promise<void>((done) => {
         const u = new URL(srv.url);
-        const req = request({ host: u.hostname, port: u.port, method: 'POST', path: '/api/_post', headers: { 'content-type': 'application/json', 'content-length': '1000000' } });
+        const req = request({ host: u.hostname, port: u.port, method: 'POST', path: '/api/_post', headers: { 'content-type': 'application/json', 'content-length': '1000000', 'x-vtbx-session': sessionId(srv.url) } });
         req.on('error', () => done());
         req.write('{"a":', () => setTimeout(() => { req.destroy(); setTimeout(done, 100); }, 50));
       });
@@ -228,6 +228,7 @@ describe('router', () => {
   test('two servers with different routes stay independent', async () => {
     const a = await startServer({ port: 0, root, targetsPath: 'targets.json', extraRoutes: (r) => r.route('GET', '/api/only_a', async () => ({ status: 200, json: {} })) });
     const b = await startServer({ port: 0, root, targetsPath: 'targets.json' });
+    await signIn(a.url, root); await signIn(b.url, root);
     try {
       assert.equal((await call(a.url, 'GET', '/api/only_a')).status, 200);
       assert.equal((await call(b.url, 'GET', '/api/only_a')).status, 404);
@@ -237,7 +238,8 @@ describe('router', () => {
   test('a binary body is served as bytes', async () => {
     const a = await startServer({ port: 0, root, targetsPath: 'targets.json', extraRoutes: (r) => r.route('GET', '/api/bin', async () => ({ status: 200, body: Buffer.from([0xff, 0x00, 0x41]), headers: { 'content-type': 'application/octet-stream' } })) });
     try {
-      const raw = await rawRequest(a.port, 'GET /api/bin HTTP/1.1\r\nHost: 127.0.0.1:' + a.port + '\r\nConnection: close\r\n\r\n');
+      await signIn(a.url, root);
+      const raw = await rawRequest(a.port, 'GET /api/bin HTTP/1.1\r\nHost: 127.0.0.1:' + a.port + '\r\nX-Vtbx-Session: ' + sessionId(a.url) + '\r\nConnection: close\r\n\r\n');
       assert.match(raw, /application\/octet-stream/);
     } finally { await a.close(); }
   });

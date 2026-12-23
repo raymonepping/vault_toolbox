@@ -166,7 +166,7 @@ async function dispatch(
       if (devUiPort !== undefined && devUiPort > 65535) throw new UsageError('--dev-ui-port must be 1-65535');
       const root = fileURLToPath(new URL('..', import.meta.url));
       const srv = await startServer({ port, root, targetsPath: v.targets ? resolve(v.targets) : 'config/targets.json', uiDir: uiDirFor(root), devUiPort, now: io.now });
-      io.stdout(`vtbx serve: ${srv.url}\n`);
+      io.stdout(`vtbx serve: ${srv.url}\nsign-in key file: ${join(root, '.secrets', 'serve-token')}\n`);
       await new Promise<void>((done) => { for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => void srv.close().then(done)); });
       return 0;
     } catch (e) {

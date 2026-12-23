@@ -33,7 +33,7 @@ const inputError = computed(() => {
   if (f.message === 'HTTP 413' || f.message.startsWith('request body over')) return 'The upload is too large. Uploads are limited to 32 MiB per file.'
   const big = f.message.match(/^(export|old|new|filter) (is larger than .*)$/)
   if (big) return `${{ export: files.exp, old: files.old, new: files.neu, filter: files.filter }[big[1]!]?.name ?? big[1]} ${big[2]}`
-  if (f.kind === 'network' || f.kind === 'internal') return ''
+  if (f.kind === 'network' || f.kind === 'internal' || f.kind === 'unauthorized') return ''
   return files.filter ? f.message.replace(/^filter:/, `${files.filter.name}:`) : f.message
 })
 

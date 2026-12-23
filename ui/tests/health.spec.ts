@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './signed-in.ts'
 import type { Page } from '@playwright/test'
 
 // Targets come from tests/stack.ts: harbor_lab (2 clusters, 3 nodes), cold_lab (down),
@@ -50,7 +50,7 @@ test('healthy target: hero reads "<label> is healthy." with cluster and node cou
   // The token is not valid on the second cluster: info, with the skip spelled out.
   await panes.nth(1).locator('summary').click()
   await expect(panes.nth(1).locator('[data-finding="doctor.token_scope"]')).toContainText('token not valid on this cluster')
-  await expect(page.getByRole('link', { name: 'doctor.md' })).toHaveAttribute('href', /^\/api\/runs\/[0-9a-f]{32}\/files\/doctor\.md$/)
+  await expect(page.getByRole('navigation', { name: 'Downloads' }).getByRole('button', { name: 'doctor.md' })).toBeVisible()
 })
 
 test('down target: hero says it is failing, unreachable findings shown, Run enabled again after the run', async ({ page }) => {
@@ -137,7 +137,7 @@ test('phone: the bottom tab bar never covers the download buttons', async ({ pag
   await expect(hero(page).getByRole('heading')).toHaveText('harbor_lab is healthy.')
   // Tabbing down scrolls a link to the nearest edge, the bottom one: it must land above the tab bar.
   for (const name of ['doctor.json', 'doctor.md']) {
-    const link = page.getByRole('link', { name })
+    const link = page.getByRole('button', { name })
     await page.evaluate(() => window.scrollTo(0, 0))
     const hit = await link.evaluate((el) => {
       el.scrollIntoView({ block: 'nearest' })
@@ -148,7 +148,7 @@ test('phone: the bottom tab bar never covers the download buttons', async ({ pag
   }
   // Scrolled to the very end, the last row is clear of the bar too.
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
-  expect(await page.getByRole('link', { name: 'doctor.md' }).evaluate((el) => {
+  expect(await page.getByRole('button', { name: 'doctor.md' }).evaluate((el) => {
     const r = el.getBoundingClientRect()
     return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
   })).toBe(true)
@@ -168,4 +168,14 @@ test('desktop: the rail runs the full page height', async ({ page }) => {
   // and its contents stay in view while scrolling
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Health' })).toBeInViewport()
+})
+
+test('phone: Sign out stays on the title row; the screen controls wrap below it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/health')
+  const title = (await page.getByRole('heading', { level: 1, name: 'Health' }).boundingBox())!
+  const out = (await page.getByRole('button', { name: 'Sign out' }).boundingBox())!
+  const run = (await page.getByRole('button', { name: 'Run doctor' }).boundingBox())!
+  expect(Math.abs((out.y + out.height / 2) - (title.y + title.height / 2))).toBeLessThan(8)
+  expect(run.y).toBeGreaterThan(out.y + out.height)
 })
