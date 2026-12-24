@@ -92,7 +92,7 @@ const tokenFailure = computed(() => noToken.value || !!failure.value?.message.in
         <VerdictHero
           v-else-if="targets"
           sentence="No targets to read."
-          detail="Add a lab to config/targets.json and restart vtbx serve. docs/usage.md shows the format."
+          detail="Run vtbx add, or copy config/targets.example.json to config/targets.json, then restart vtbx serve."
         />
         <div v-else class="vg-glass loading-pane" aria-hidden="true" />
         <TokenFix v-if="noToken && selected" :target="selected">

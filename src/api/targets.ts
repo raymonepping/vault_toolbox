@@ -1,6 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { isOpenMode, UsageError } from '../config.ts';
 
 export interface Target {
@@ -9,6 +9,8 @@ export interface Target {
   addrs: string[];
   ca_cert?: string;
   token_file: string;
+  /** The address reader and clients use; serve ignores it. */
+  primary?: string;
 }
 
 export function loadTargets(path: string, root: string): Target[] {
@@ -17,6 +19,8 @@ export function loadTargets(path: string, root: string): Target[] {
   try {
     doc = JSON.parse(readFileSync(resolve(root, path), 'utf8'));
   } catch (e) {
+    // A missing file is an empty list: config/targets.json is untracked, `vtbx add` creates it.
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     return bad((e as NodeJS.ErrnoException).code ? 'cannot read targets file' : 'not valid JSON');
   }
   const list = (doc as { targets?: unknown } | null)?.targets;
@@ -33,8 +37,18 @@ export function loadTargets(path: string, root: string): Target[] {
     }
     if (typeof t.token_file !== 'string' || !t.token_file) return bad(`${t.id}: token_file is required`);
     if (t.ca_cert !== undefined && typeof t.ca_cert !== 'string') return bad(`${t.id}: ca_cert must be a string`);
-    return { id: t.id, label: typeof t.label === 'string' && t.label ? t.label : t.id, addrs: addrs as string[], ca_cert: t.ca_cert, token_file: t.token_file };
+    if (t.primary !== undefined && typeof t.primary !== 'string') return bad(`${t.id}: primary must be a string`);
+    return { id: t.id, label: typeof t.label === 'string' && t.label ? t.label : t.id, addrs: addrs as string[], ca_cert: t.ca_cert, token_file: t.token_file, ...(t.primary ? { primary: t.primary } : {}) };
   });
+}
+
+// Atomic (temp file, then rename) and sorted by id, so a crash never leaves half a file.
+export function saveTargets(path: string, root: string, targets: Target[]): void {
+  const file = resolve(root, path);
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ targets: [...targets].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) }, null, 2) + '\n');
+  renameSync(tmp, file);
 }
 
 // The token file as shown in reports: relative to the root when inside it, else with the home folder as `~`

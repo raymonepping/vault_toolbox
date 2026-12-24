@@ -25,6 +25,9 @@ class TooLarge extends Error {}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const retryable = (s: number) => s === 429 || (s >= 500 && s !== 501 && s !== 503);
 
+// timeoutMs overrides the configured timeout; retryTimeout false stops a timed-out call from being sent again.
+export interface ReqOpts { auth?: boolean; query?: Record<string, string>; timeoutMs?: number; retryTimeout?: boolean }
+
 export class VaultClient {
   readonly addr: string;
   private cfg: Config;
@@ -36,16 +39,18 @@ export class VaultClient {
     if (cfg.caCert) this.ca = readFileSync(cfg.caCert);
   }
 
-  async get(
-    path: string,
-    // timeoutMs overrides the configured timeout; retryTimeout false stops a timed-out call from being sent again.
-    opts: { auth?: boolean; query?: Record<string, string>; timeoutMs?: number; retryTimeout?: boolean } = {},
-  ): Promise<VaultReply> {
+  get(path: string, opts: ReqOpts = {}): Promise<VaultReply> {
+    return this.request('GET', path, undefined, opts);
+  }
+
+  // Protected so only VaultWriter can send a body; the instruments get `get` and nothing else.
+  protected async request(method: string, path: string, body: string | undefined, opts: ReqOpts): Promise<VaultReply> {
     // Appended, not resolved: an address behind a proxy keeps its path prefix (https://gw/vault + /v1/...).
     const url = new URL(this.addr.replace(/\/+$/, '') + path);
     const timeoutMs = opts.timeoutMs ?? this.cfg.timeoutMs;
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, v);
     const headers: Record<string, string> = {};
+    if (body !== undefined) { headers['Content-Type'] = 'application/json'; headers['Content-Length'] = String(Buffer.byteLength(body)); }
     if (opts.auth !== false && this.cfg.token) headers['X-Vault-Token'] = this.cfg.token;
     if (this.cfg.namespace) headers['X-Vault-Namespace'] = this.cfg.namespace;
 
@@ -56,7 +61,7 @@ export class VaultClient {
       const timer = setTimeout(() => ac.abort(), timeoutMs);
       const signal = ac.signal;
       try {
-        const reply = await this.once(url, headers, signal);
+        const reply = await this.once(url, method, body, headers, signal);
         if (!retryable(reply.status) || attempt === this.cfg.retries) return reply;
         reason = `HTTP ${reply.status}`;
       } catch (e) {
@@ -73,10 +78,10 @@ export class VaultClient {
     throw new VaultUnreachable(this.addr, reason);
   }
 
-  private once(url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<VaultReply> {
+  private once(url: URL, method: string, body: string | undefined, headers: Record<string, string>, signal: AbortSignal): Promise<VaultReply> {
     return new Promise((resolve, reject) => {
       const lib = url.protocol === 'https:' ? https : http;
-      const req = lib.request(url, { method: 'GET', headers, signal, ca: this.ca, rejectUnauthorized: true }, (res) => {
+      const req = lib.request(url, { method, headers, signal, ca: this.ca, rejectUnauthorized: true }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (c: Buffer) => {
@@ -94,7 +99,7 @@ export class VaultClient {
         });
       });
       req.on('error', (e) => { reject(e); });
-      req.end();
+      req.end(body);
     });
   }
 }

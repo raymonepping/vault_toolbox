@@ -25,6 +25,13 @@ make clients ARGS="--out reports"
 make consumption ARGS="count --file activity.json"
 ```
 
+Save a Vault once and use it by id (see `docs/usage.md`, "Add a Vault"):
+
+```sh
+node src/cli.ts add lab --addr https://127.0.0.1:8200 --ca ca.pem
+node src/cli.ts doctor --target lab
+```
+
 ## UI
 
 ```sh
@@ -37,7 +44,7 @@ make open         # macOS: copies the key, opens the login page
 `make serve` runs `vtbx serve`: a read-only API on `127.0.0.1:18860` that also serves the built UI.
 Four screens:
 
-- Health: run `doctor` against a lab target from `config/targets.json`.
+- Health: run `doctor` against a lab target (`vtbx add`, or copy `config/targets.example.json` to `config/targets.json`).
 - Clients: client counts for a window, with an optional entitlement.
 - Consumption: drop activity exports and run `count`, `diff` or `namespaces`. Exports stay in memory.
 - Saved: reports you saved, read-only.
@@ -54,6 +61,17 @@ Other local accounts cannot read a mode-600 key, root can: see `docs/usage.md`, 
 - 1: at least one `fail` finding.
 - 2: usage or input error, nothing written.
 - 3: unexpected error (message on stderr, no stack).
+
+## From zero to numbers
+
+```
+vtbx add lab --addr https://127.0.0.1:8200 --ca ca.pem
+VAULT_TOKEN=<admin token> vtbx reader lab
+vtbx check lab                       # doctor and clients, reports in reports/lab/
+```
+
+Without Node on the admin side: `VAULT_TOKEN=<admin token> scripts/mint-reader.sh --addr URL --ca FILE --out .secrets/lab-reader-token`
+mints the same token with the `vault` CLI only. Proof against a throwaway Vault: `make e2e LICENSE_ENV=path/to/.env`.
 
 Flags, the reader policy, `vtbx serve` and the live proof: `docs/usage.md`. API: `docs/api.md`. UI design: `ui/DESIGN.md`.
 Design: `docs/design.md`. Build log: `docs/STATE.md`.

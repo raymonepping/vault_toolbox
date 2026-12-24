@@ -10,6 +10,8 @@ export interface FakeRoute {
 }
 export interface FakeCall {
   path: string;
+  method: string;
+  body?: string;
   token?: string;
   namespace?: string;
 }
@@ -18,10 +20,15 @@ export async function startFakeVault(
   routes: Record<string, (req: IncomingMessage) => FakeRoute>,
 ): Promise<{ addr: string; calls: FakeCall[]; close(): Promise<void> }> {
   const calls: FakeCall[] = [];
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const body = chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined;
     const path = (req.url ?? '').split('?')[0];
     calls.push({
       path,
+      method: req.method ?? 'GET',
+      ...(body !== undefined ? { body } : {}),
       token: req.headers['x-vault-token'] as string | undefined,
       namespace: req.headers['x-vault-namespace'] as string | undefined,
     });

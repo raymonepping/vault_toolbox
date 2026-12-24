@@ -231,6 +231,7 @@ AGENTS.override.md
 .bob/
 
 # vault_toolbox
+config/targets.json
 .secrets/
 reports/
 .build/

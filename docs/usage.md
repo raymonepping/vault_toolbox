@@ -82,6 +82,67 @@ name. A filter holds at most 200 patterns of at most 256 characters each; above 
 `namespaces` groups only Vault's own `deleted namespace "<id>"` names under `deleted namespace`; a real
 namespace such as `deleted_audit/` keeps its own prefix.
 
+## Add a Vault
+
+Save a Vault once, then run the instruments against it by id.
+
+```
+vtbx add lab --addr https://127.0.0.1:8200 --ca ca.pem   # checks sys/health, saves config/targets.json (untracked; add creates it, or copy config/targets.example.json)
+vtbx targets                                             # one line per target: token file, present or missing, open
+VAULT_TOKEN=<admin token> vtbx reader lab                # writes the reader policy and role, mints a token into the token file
+vtbx doctor --target lab
+vtbx clients --target lab
+```
+
+- `add` needs no token and writes only the targets file (atomic, sorted by id). It exits 2 and writes nothing when no
+  address answers, the id is not `^[a-z0-9_-]+$`, the address breaks the TLS rules, or the file is invalid.
+- With one cluster that has an active node, `add` stores its address as `primary`. With several, pass `--primary URL`.
+  `clients --target` asks the primary; `serve` ignores it.
+- `--token-file` defaults to `.secrets/<id>-reader-token`. `--target` cannot be combined with `--addr` or `VTBX_ADDRS`.
+- `--targets FILE` works on all of these. Only `add` creates the file; `serve` still needs it to exist.
+
+### `reader`
+
+`vtbx reader ID [--ttl 24h] [--print] [--targets FILE]` mints a reader token with an admin token from `$VAULT_TOKEN`
+(`VAULT_TOKEN_FILE` stays the reader's). Only `reader` writes, and only these three things, in this order:
+
+1. the policy `vault-toolbox-reader` (the file under `policy/`);
+2. the token role `vault-toolbox-reader` (`orphan`, not renewable, `token_explicit_max_ttl` = `--ttl`, no default policy);
+3. the mint through `auth/token/create/vault-toolbox-reader`.
+
+- It uses the target's `primary` and refuses (exit 2) a node that is not active or is a DR or performance secondary.
+  Without a `primary`, re-run `vtbx add --primary`.
+- One `sys/capabilities-self` check comes first. A missing right exits 2, names the path, prints the commands, writes nothing.
+- Without `VAULT_TOKEN`, or with `--print`, it only prints the commands and exits 0. No call is made.
+- `--ttl` is `<n>h` or `<n>m`, 10m to 768h, default 24h. The output shows the TTL Vault answered.
+- The token goes to the target's token file (default `.secrets/<id>-reader-token`, mode 600, folder 700) through a temp
+  file and a rename, so a symlink there is replaced, never followed. An old token is not revoked.
+- A failure after step 1 or 2 exits 1 and names the done and failed steps. The steps are idempotent: run again.
+- `VAULT_TOKEN` with whitespace or a control character is a usage error (exit 2) before any call. The token is never printed.
+
+## Check a target
+
+```sh
+node src/cli.ts check ID [--out DIR] [--targets FILE]
+```
+
+One run for a saved target: `doctor` on every address, `clients` for this month (UTC) and for the last 12
+full months on `primary`, and a `consumption count` on each export. Reports go to `reports/ID/` (or `--out`):
+`doctor.*`, `this-month/` and `last-12-months/`. A run replaces the files of its previous run.
+
+The token is the target's token file when it exists, else `$VAULT_TOKEN`, else none; with none the clients steps
+are skipped. A rejected token file is a `doctor.token` fail with the hint `run: vtbx reader ID`, never a retry
+with `$VAULT_TOKEN`. The summary is at most 6 lines:
+
+```
+vault_sync   healthy: 2 clusters, 4 nodes, 0 fail, 0 warn
+this month   5 clients (Vault answered 2026-06-01 to 2026-12-31)
+last 12 mo   0 clients (no activity 2025-12-01 to 2026-11-30)
+reports      reports/vault_sync/
+```
+
+Exit 1 when any report has a `fail`, 2 for an unknown id, a bad targets file or a target without `primary`.
+
 ## Reader policy
 
 `policy/vault-toolbox-reader.hcl` grants `read` on exactly six paths: `sys/license/status`,
@@ -104,6 +165,14 @@ chmod 600 .secrets/reader-token
 ```
 
 Keep the token file readable by you only (`chmod 600`). `.secrets/` is never committed.
+
+### `scripts/mint-reader.sh`
+
+`VAULT_TOKEN=<admin token> scripts/mint-reader.sh --addr URL [--ca FILE] --out FILE [--ttl 24h]` does what `vtbx reader`
+does with the `vault` CLI only: the same capability preflight (a missing right exits 2 and names the path, nothing
+written), the same policy, role and mint, and the same `--ttl` range (10m to 768h). The token goes to `--out` through a
+mode 600 temp file and a rename, so an existing file or symlink is replaced. The token is read from the environment,
+never from argv or printed. `vtbx reader --print` shows this line first.
 
 ## make live
 
@@ -130,7 +199,7 @@ build, `GET /` says `UI not built: run make ui-build`). It binds loopback only. 
 Flags:
 
 - `--port N`: listen port, default `18860`. A port in use exits 2.
-- `--targets FILE`: targets file, default `config/targets.json` (relative to the repo root; a given path is relative to the current directory).
+- `--targets FILE`: targets file, default `config/targets.json` (untracked; a missing file is an empty list, so run `vtbx add` or copy `config/targets.example.json`) (relative to the repo root; a given path is relative to the current directory).
 - `--dev-ui-port N`: for `make ui-dev` only. Also accepts Host and Origin from the Nuxt dev server
   on that port, so it can proxy `/api`. Use plain `make serve` otherwise.
 
@@ -188,3 +257,16 @@ Uploads: each export (and the filter) may be up to 32 MiB; the UI refuses a bigg
 reading it. A diff sends both exports in one request, capped at 65 MiB (two 32 MiB exports plus the wrapper).
 
 Routes, error bodies and the full Save and path rules: `docs/api.md`.
+
+## Test Vault and `make e2e`
+
+A throwaway one-node Vault Enterprise, container `vtbx-vault` (prefix `vtbx-`), on `https://127.0.0.1:18870`.
+
+```sh
+make test-vault-up LICENSE_ENV=path/to/.env   # reads VAULT_LICENSE from that file (default .env), never prints it
+make test-vault-down                          # removes the container, .secrets/test-vault-root, .build/test-vault/
+make e2e LICENSE_ENV=path/to/.env             # add, reader, one login, check, refusal; KEEP=1 keeps the Vault
+```
+
+The dev root token is in `.secrets/test-vault-root`, the CA in `.build/test-vault/ca.pem`. `make e2e` keeps its
+targets file and reports under `.build/e2e/` and exits 0 only when every step prints `ok`.

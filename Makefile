@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
 # Port make open points at; match it to make serve ARGS="--port N" when you change that.
 VTBX_PORT ?= 18860
-.PHONY: help test typecheck verify doctor clients consumption live serve open ui-install ui-build ui-dev ui-typecheck ui-test
+LICENSE_ENV ?= .env
+.PHONY: test-vault-up test-vault-down e2e help test typecheck verify doctor clients consumption live serve open ui-install ui-build ui-dev ui-typecheck ui-test
 
 help: ## List targets
 	@grep -E '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -47,3 +48,12 @@ ui-typecheck: ## vue-tsc over the UI (nuxt typecheck)
 
 ui-test: ui-typecheck ui-build ## Typecheck, build, then Playwright UI tests and axe scan against fake labs on 18862
 	cd ui && npx playwright test
+
+test-vault-up: ## Start the throwaway Vault Enterprise vtbx-vault on 18870 (LICENSE_ENV=path/to/.env)
+	LICENSE_ENV=$(LICENSE_ENV) ./scripts/test-vault.sh up
+
+test-vault-down: ## Remove vtbx-vault, its root token file and CA
+	./scripts/test-vault.sh down
+
+e2e: ## add, reader, check against the throwaway Vault (LICENSE_ENV=..., KEEP=1 keeps it)
+	LICENSE_ENV=$(LICENSE_ENV) KEEP=$(KEEP) ./scripts/e2e.sh

@@ -137,7 +137,7 @@ From the final review (Important 1 to 4, Minor 5 to 14) and the ponytail audit (
 
 Status: built. Tasks 1 to 8 reviewed; Task 9 visual pass and docs done; live proof below.
 
-- `vtbx serve` (`src/api/`): read-only API on `127.0.0.1:18860`, targets from `config/targets.json`, Host and Origin guard, run cache of 20, Save under `reports/saved/<label>/`. Routes: `docs/api.md`.
+- `vtbx serve` (`src/api/`): read-only API on `127.0.0.1:18860`, targets from `config/targets.json` (untracked; `vtbx add` creates it, or copy `config/targets.example.json`), Host and Origin guard, run cache of 20, Save under `reports/saved/<label>/`. Routes: `docs/api.md`.
 - UI (`ui/`): Nuxt 4 SPA in Vault daylight glass, served by `vtbx serve`. Screens Health, Clients, Consumption and Saved. Contract: `ui/DESIGN.md`.
 - Visual pass (Task 9): one batch at 1440x900 and 390x844 in `ui/test-results/screens/`, one fix pass, one confirming round. Fixed: Remove sits on the drop zone's edge in every mode; the diff hero signs the percentage; the topbar wraps its controls on phones instead of cutting the title; Saved links use action blue; exports notice and Save dialog copy.
 - Version 0.2.0 (`package.json`, read by `src/contract.ts`).
@@ -162,6 +162,23 @@ target `key_rotation` from `config/targets.json` with the 24 h reader token.
   the extra info is the token-file permissions check): hero "1 client in 2026-06-01 to 2026-12-31", an `info` naming the
   requested and answered windows, and `warn` "2026-12 shows 3 clients; the window total is 1."
 - Screenshots: `ui/test-results/live/` (git-ignored).
+
+## Onboarding (0.4.0)
+
+Status: built. `vtbx add`, `targets`, `reader`, `check`, `scripts/mint-reader.sh`, and the throwaway Vault (`make test-vault-up`, `make e2e`). `make e2e` ran green on 2026-12-24 (`LICENSE_ENV=../vault_sync/.env`; vault_toolbox's own `.env` is empty). The output holds no token:
+
+```
+ok up
+ok add
+ok reader
+ok client-login
+ok check (0 fail, this month 1 clients)
+ok mint-reader.sh (token file replaced, mode 600, check 0 fail)
+ok refusal (exit 2, missing capability named, token file unchanged)
+ok refusal, script (exit 2, missing capability named, token file unchanged)
+ok no dev root in container Cmd
+e2e green
+```
 
 ## Sign-in (0.3.0)
 

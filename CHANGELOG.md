@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - unreleased
+
+- `vtbx add ID --addr URL ...` saves a target after checking `sys/health`; `vtbx targets` lists them; `doctor` and
+  `clients` take `--target ID`. Targets gain an optional `primary` address. `config/targets.json` is shared with `serve`.
+- `vtbx reader ID` writes the reader policy and role and mints a token into the target's token file (mode 600). `vtbx check ID`
+  runs doctor and clients and writes `reports/<id>/`. `scripts/mint-reader.sh` mints the same token with the `vault` CLI only.
+  `make test-vault-up` and `make e2e` run a disposable Vault Enterprise (`vtbx-vault`) and prove add, reader and check.
+
 ## 0.3.0 - 2026-12-19
 
 - `vtbx serve` sign-in: a key file `.secrets/serve-token` (mode 600, created on first start) and a session sent as the

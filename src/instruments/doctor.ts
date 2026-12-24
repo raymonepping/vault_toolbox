@@ -20,7 +20,7 @@ interface NodeInfo {
 }
 
 // The health query uses standbyok, so a standby answers 200: the body decides, the status is the fallback.
-function deriveMode(status: number, b: Body): string {
+export function deriveMode(status: number, b: Body): string {
   if (b.initialized === false) return 'not-initialized';
   if (b.sealed === true) return 'sealed';
   if (b.replication_dr_mode === 'secondary') return 'dr-secondary';

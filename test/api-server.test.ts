@@ -175,7 +175,7 @@ describe('targets', () => {
   const t = (o: object) => JSON.stringify({ targets: [{ id: 'a', addrs: ['http://127.0.0.1:1'], token_file: 'x', ...o }] });
 
   test('loadTargets rejects bad files with a UsageError naming the file', () => {
-    rejects('does-not-exist.json');
+    assert.deepEqual(loadTargets('does-not-exist.json', root), []);
     rejects(write('bad1.json', '{nope'));
     rejects(write('bad2.json', '{}'));
     rejects(write('bad3.json', t({ id: 'Bad Id' })));
