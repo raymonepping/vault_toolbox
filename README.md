@@ -28,7 +28,7 @@ alias vtbx="node $PWD/src/cli.ts"    # the examples below write vtbx
 ```sh
 vtbx add lab --addr https://vault.example:8200 --ca ca.pem   # checks it answers, saves the target
 VAULT_TOKEN=<admin token> vtbx reader lab                     # mints a 24h read-only token into .secrets/lab-reader-token
-vtbx check lab                                                # health, this month, last 12 months: reports/lab/
+vtbx check lab                                                # health, this month, the 12 months before: reports/lab/
 ```
 
 - `add` needs no token. List all saved Vaults with `vtbx targets`.

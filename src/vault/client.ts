@@ -1,4 +1,5 @@
 import http from 'node:http';
+import type { TLSSocket } from 'node:tls';
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import type { Config } from '../config.ts';
@@ -7,6 +8,8 @@ export interface VaultReply {
   status: number;
   json: unknown;
   location?: string;
+  /** https only: the server certificate's notAfter, ISO 8601. */
+  cert_not_after?: string;
 }
 
 export class VaultUnreachable extends Error {
@@ -82,6 +85,11 @@ export class VaultClient {
     return new Promise((resolve, reject) => {
       const lib = url.protocol === 'https:' ? https : http;
       const req = lib.request(url, { method, headers, signal, ca: this.ca, rejectUnauthorized: true }, (res) => {
+        // Read now: by 'end' the socket may already be released.
+        const sock = res.socket as TLSSocket | null;
+        const validTo = typeof sock?.getPeerCertificate === 'function' ? sock.getPeerCertificate().valid_to : undefined;
+        const notAfter = validTo ? new Date(validTo) : undefined;
+        const cert = notAfter && !Number.isNaN(notAfter.getTime()) ? { cert_not_after: notAfter.toISOString() } : {};
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (c: Buffer) => {
@@ -95,7 +103,7 @@ export class VaultClient {
           let json: unknown = null;
           try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON body stays null */ }
           const location = res.headers.location;
-          resolve({ status: res.statusCode ?? 0, json, ...(location ? { location } : {}) });
+          resolve({ status: res.statusCode ?? 0, json, ...(location ? { location } : {}), ...cert });
         });
       });
       req.on('error', (e) => { reject(e); });

@@ -1,7 +1,12 @@
 import { makeReport, plural } from '../contract.ts';
 import type { Finding, Report, Severity } from '../contract.ts';
 import { VaultUnreachable } from '../vault/client.ts';
-import type { VaultClient, VaultReply } from '../vault/client.ts';
+import type { VaultClient } from '../vault/client.ts';
+import { asBody, guard, mk, unreachable } from './doctor-base.ts';
+import type { Body } from './doctor-base.ts';
+import { auditCheck, autopilotCheck, certFinding, replicationCheck, sealHealthCheck } from './doctor-ops.ts';
+
+export { certFinding };
 
 export function healthMode(status: number): string {
   return (
@@ -10,9 +15,7 @@ export function healthMode(status: number): string {
   )[status] ?? 'unknown';
 }
 
-type Body = Record<string, unknown>;
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-const asBody = (j: unknown): Body => (j && typeof j === 'object' ? (j as Body) : {});
 
 interface NodeInfo {
   addr: string; mode: string; version: string | null; enterprise: boolean | null; sealed: boolean | null;
@@ -33,35 +36,6 @@ const MODE_SEV: Record<string, Severity> = {
   active: 'ok', standby: 'ok', 'perf-standby': 'ok', 'dr-secondary': 'info',
 };
 
-// id is the check name; the instrument prefix is added here.
-const mk = (subject: string, id: string, title: string, severity: Severity, detail: string,
-  evidence: Finding['evidence'] = {}, hint?: string): Finding =>
-  ({ id: `doctor.${id}`, subject, title, severity, detail, evidence, ...(hint ? { hint } : {}) });
-
-const unreachable = (subject: string, id: string, title: string, e: unknown): Finding => {
-  const reason = e instanceof VaultUnreachable ? e.reason : 'unexpected error';
-  return mk(subject, id, title, 'fail', `${id} unreachable: ${reason}`, { reason }, 'check the address, TLS and the network');
-};
-
-// Redirect, forbidden and other non-200 answers become a warn; undefined means the reply is usable.
-function guard(r: VaultReply, path: string, subject: string, id: string, title: string): Finding | undefined {
-  if (r.status === 200) return undefined;
-  if (r.status === 307) {
-    let host = r.location ?? 'unknown';
-    try { host = new URL(host).host; } catch { /* keep raw Location */ }
-    return mk(subject, id, title, 'warn', `redirected to ${host}, not followed`, { status: 307 });
-  }
-  if (r.status === 403) {
-    return mk(subject, id, title, 'warn', `forbidden (token lacks read on ${path})`, { status: 403 },
-      `grant read on ${path} to the token`);
-  }
-  // Vault's first error says why (a 500 on seal-status names the cause): one line, at most 120 characters.
-  const errs = asBody(r.json).errors;
-  const first = Array.isArray(errs) && typeof errs[0] === 'string' ? errs[0].replace(/[\s\p{Cc}]+/gu, ' ').trim() : '';
-  const said = first.length > 120 ? `${first.slice(0, 117)}...` : first;
-  return mk(subject, id, title, 'warn', said ? `HTTP ${r.status}: ${said}` : `HTTP ${r.status}`, { status: r.status });
-}
-
 async function inspectNode(c: VaultClient, now: Date, fs: Finding[]): Promise<NodeInfo> {
   const addr = c.addr;
   const h = await c.get('/v1/sys/health', {
@@ -81,6 +55,7 @@ async function inspectNode(c: VaultClient, now: Date, fs: Finding[]): Promise<No
     seal_type: null, cluster_name: typeof b.cluster_name === 'string' ? b.cluster_name : null, skew_s: null,
   };
   fs.push(mk(addr, 'reachable', 'Reachable', 'ok', `HTTP ${h.status}`, { status: h.status }));
+  if (h.cert_not_after) fs.push(certFinding(addr, h.cert_not_after, now));
   fs.push(mk(addr, 'mode', 'Mode', MODE_SEV[mode] ?? 'fail', mode, { mode },
     MODE_SEV[mode] === 'ok' || MODE_SEV[mode] === 'info' ? undefined : `node is ${mode}`));
   if (version) {
@@ -106,6 +81,7 @@ async function inspectNode(c: VaultClient, now: Date, fs: Finding[]): Promise<No
   } catch (e) {
     fs.push(unreachable(addr, 'seal', 'Seal', e));
   }
+  try { await sealHealthCheck(c, fs); } catch (e) { fs.push(unreachable(addr, 'seal_health', 'Seal health', e)); }
   return info;
 }
 
@@ -148,7 +124,7 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
 
   // Licence, mounts and auths run at once, so a node that hangs after the token check costs one timeout, not three.
   // Each step returns its entry value; the entry is built after, in a fixed key order.
-  const [license, mounts, auths] = await Promise.all([
+  const [license, mounts, auths, autopilot, audit] = await Promise.all([
     !info.enterprise ? undefined : step('license', 'Licence', async () => {
       const path = 'sys/license/status';
       const r = await c.get(`/v1/${path}`);
@@ -172,10 +148,14 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
         fs.push(mk(addr, id, title, 'info', `${n}`, { count: n }));
         return n;
       })),
+    step('autopilot', 'Raft autopilot', () => autopilotCheck(c, fs)),
+    step('audit', 'Audit devices', () => auditCheck(c, fs)),
   ]);
   if (license !== undefined) entry.license = license;
   if (mounts !== undefined) entry.mounts = mounts;
   if (auths !== undefined) entry.auths = auths;
+  if (autopilot !== undefined) entry.autopilot = autopilot;
+  if (audit !== undefined) entry.audit_devices = audit;
   return { state: 'accepted', entry };
 }
 
@@ -269,6 +249,17 @@ export async function runDoctor(clients: VaultClient[], opts: { now?: Date; noTo
     }
   }
   clusterChecks(reachable, findings);
+  // Replication needs no token: once per named cluster, on its active node (or its first), DR secondaries included.
+  const byCluster = new Map<string, NodeInfo>();
+  for (const n of reachable) {
+    if (!n.cluster_name || n.mode === 'sealed' || n.mode === 'not-initialized') continue;
+    const had = byCluster.get(n.cluster_name);
+    if (!had || (had.mode !== 'active' && n.mode === 'active')) byCluster.set(n.cluster_name, n);
+  }
+  await Promise.all([...byCluster].map(async ([name, n]) => {
+    const subject = `cluster:${name}`;
+    try { await replicationCheck(clientOf.get(n.addr)!, subject, findings); } catch (e) { findings.push(unreachable(subject, 'replication', 'Replication', e)); }
+  }));
 
   nodes.sort((a, b) => cmp(a.addr, b.addr));
   return makeReport('doctor', { addrs: clients.map((c) => c.addr).sort().join(',') }, findings, { nodes, checks: checks.sort((x, y) => cmp(x.from as string, y.from as string)) }, now);

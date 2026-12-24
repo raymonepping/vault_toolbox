@@ -13,6 +13,9 @@ import type { CommandResult } from './run.ts';
 
 const iso = (d: Date): string => d.toISOString().replace('.000Z', 'Z');
 const day = (s: unknown): string => String(s).slice(0, 10);
+// The same key loadConfig uses, so a finding's subject matches the target's primary however it was typed.
+const key = (a: string): string => { try { const u = new URL(a); return u.origin + u.pathname.replace(/\/+$/, ''); } catch { return a; } };
+const REJECTED = 'token rejected (expired or revoked?)';
 
 async function put(dir: string, files: Record<string, string>, base: string): Promise<void> {
   try {
@@ -78,6 +81,7 @@ export async function runCheck(o: { target: Target; root: string; env: NodeJS.Pr
   for (const d of wins) await clean(d, WINDOW_FILES);
   const lines: string[] = [];
   let needHint = false;
+  let rejected = false;
 
   // A usage or input error inside a step is a summary line, never a crash.
   const step = async (f: () => Promise<CommandResult>): Promise<CommandResult | string> => {
@@ -93,14 +97,17 @@ export async function runCheck(o: { target: Target; root: string; env: NodeJS.Pr
   if (typeof d === 'string') {
     head += `doctor skipped: ${d}`;
   } else {
-    if (fileToken) {
-      // A rejected token file has no fallback; point at the way to mint a fresh one.
-      // Only a rejection (403/412) is fixed by a new token; an unreachable node or a 5xx keeps its own hint.
-      for (const f of d.report.findings) {
-        if (f.id === 'doctor.token' && f.severity === 'fail' && (f.evidence.status === 403 || f.evidence.status === 412)) { f.hint = readerHint; needHint = true; }
+    // A rejected token (403/412) is a stale credential, not a sick cluster: a warn with the way to mint a fresh one,
+    // and the clients steps on primary are skipped. An unreachable node or a 5xx keeps its own fail and hint.
+    let changed = false;
+    for (const f of d.report.findings) {
+      if (f.id === 'doctor.token' && f.severity === 'fail' && (f.evidence.status === 403 || f.evidence.status === 412)) {
+        Object.assign(f, { severity: 'warn', detail: `${REJECTED}: authenticated checks skipped`, hint: readerHint });
+        changed = true;
+        if (key(f.subject) === key(t.primary)) rejected = true;
       }
-      d.files = renderReportFiles('doctor', d.report, { markdown: true, csv: {}, locale: 'en', top: 10 });
     }
+    if (changed) d.files = renderReportFiles('doctor', d.report, { markdown: true, csv: {}, locale: 'en', top: 10 });
     reports.push(d.report);
     await put(outDir, d.files, 'doctor');
     const nodes = ((d.report.data as { nodes?: Array<{ cluster_name: string | null }> }).nodes) ?? [];
@@ -114,16 +121,19 @@ export async function runCheck(o: { target: Target; root: string; env: NodeJS.Pr
   const y = now.getUTCFullYear(), m = now.getUTCMonth();
   const windows = [
     { label: 'this month  ', dir: 'this-month', start: iso(new Date(Date.UTC(y, m, 1))), end: iso(new Date(Date.UTC(y, m + 1, 1) - 1000)) },
-    { label: 'last 12 mo  ', dir: 'last-12-months', ...defaultWindow(now) },
+    { label: 'prior 12 mo ', dir: 'last-12-months', ...defaultWindow(now) },
   ];
+  const ym = iso(now).slice(0, 7);
   for (const w of windows) {
-    if (!hasToken) {
-      lines.push(`${w.label} skipped, no token`);
+    if (!hasToken || rejected) {
+      lines.push(`${w.label} skipped, ${rejected ? 'token rejected' : 'no token'}`);
       needHint = true;
       continue;
     }
     const dir = join(outDir, w.dir);
-    const c = await step(() => runClientsCommand({ env, addr: [t.primary!], start: w.start, end: w.end, top: 10, csvLocale: 'en', now }));
+    // The entitlement goes with this month only: Vault answers it with its own period, the one a licence counts.
+    const entitlement = w.dir === 'this-month' ? t.entitlement : undefined;
+    const c = await step(() => runClientsCommand({ env, addr: [t.primary!], start: w.start, end: w.end, entitlement, top: 10, csvLocale: 'en', now }));
     if (typeof c === 'string') {
       lines.push(`${w.label} skipped: ${c}`);
       continue;
@@ -132,7 +142,7 @@ export async function runCheck(o: { target: Target; root: string; env: NodeJS.Pr
     await put(dir, c.files, 'clients');
     const exp = Object.keys(c.files).find((n) => /^activity-.*\.json$/.test(n));
     if (exp) {
-      const k = await step(() => runConsumptionCount({ file: { raw: JSON.parse(c.files[exp]!), name: exp }, top: 10, csvLocale: 'en', now }));
+      const k = await step(() => runConsumptionCount({ file: { raw: JSON.parse(c.files[exp]!), name: exp }, entitlement, top: 10, csvLocale: 'en', now }));
       if (typeof k !== 'string') {
         reports.push(k.report);
         await put(dir, k.files, 'consumption-count');
@@ -140,14 +150,24 @@ export async function runCheck(o: { target: Target; root: string; env: NodeJS.Pr
     }
     const total = c.report.findings.find((f) => f.id === 'consumption.total');
     const tg = c.report.target;
-    const win = `Vault answered ${day(tg.start)} to ${day(tg.end)}`;
+    const span = `${day(tg.start)} to ${day(tg.end)}`;
     const fails = c.report.findings.filter((f) => f.severity === 'fail').length;
-    lines.push(total ? `${w.label} ${plural(Number(total.evidence.clients), 'client')} (${win})`
-      : fails === 0 ? `${w.label} 0 clients (no activity ${day(tg.start)} to ${day(tg.end)})`
-      : `${w.label} no answer, ${plural(fails, 'fail')}: see ${w.dir}/clients.md`);
+    const n = total ? Number(total.evidence.clients) : 0;
+    if (!total && fails > 0) lines.push(`${w.label} no answer, ${plural(fails, 'fail')}: see ${w.dir}/clients.md`);
+    else if (w.dir === 'last-12-months') lines.push(`${w.label} ${plural(n, 'client')}, ${span}`);
+    else {
+      // Vault may answer this month with its whole period: lead with this month's row, the period total after it.
+      const widened = tg.start !== w.start || tg.end !== w.end;
+      const row = ((c.report.data as { months?: Array<{ timestamp: string; clients: number }> }).months ?? []).find((r) => r.timestamp.startsWith(ym));
+      lines.push(!widened ? `${w.label} ${plural(n, 'client')} in ${ym}`
+        : row ? `${w.label} ${plural(row.clients, 'client')} in ${ym} (Vault answered ${span}: ${n})`
+        : `${w.label} ${plural(n, 'client')} in ${span} (Vault gave no month rows)`);
+      const e = c.report.findings.find((f) => f.id === 'consumption.entitlement')?.evidence;
+      if (e) lines.push(`entitlement  ${e.value} of ${plural(Number(e.limit), 'client')}, ${e.status === 'exact' ? 'exactly at it' : `${e.status} by ${e.by}`} (${span})`);
+    }
   }
   const rel = relative(root, outDir);
   lines.push(`reports      ${rel.startsWith('..') || isAbsolute(rel) ? outDir : rel}/`);
-  if (needHint) lines.push(readerHint);
+  if (needHint) lines.push(rejected ? `${REJECTED}: run vtbx reader ${t.id}` : readerHint);
   return { exit: reports.some((r) => exitCode(r) === 1) ? 1 : 0, summary: lines };
 }

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `check`: `this month` leads with the current month's row and puts the window Vault answered and its total in
+  brackets; the 12-month line is `prior 12 mo` with its dates, so it no longer reads as smaller than one month.
+- `check`: a rejected token (403/412) is a `warn` with the `vtbx reader` hint, the clients steps are skipped and the
+  summary ends with one line, `token rejected (expired or revoked?): run vtbx reader ID`. An expired reader token no
+  longer turns `check` red. `doctor` alone still fails it.
+- Targets take an optional `entitlement` (`vtbx add ID --entitlement N`); `check` compares it with this month's answer
+  (Vault's period) in an `entitlement` line and a `consumption.entitlement` finding.
+- `doctor` checks what has broken running clusters: TLS certificate expiry and seal backend health per node;
+  replication state, raft autopilot health and audit devices per cluster. A 404 is an `info`.
+- The reader policy gains `read` on `sys/storage/raft/autopilot/state` and `read` plus `sudo` on `sys/audit` (eight
+  paths). Rerun `vtbx reader` for an existing target; until then the two checks are a `warn`.
+- `consumption` Markdown is a report to hand back with the export: a summary in sentences, the points to check, plain
+  tables, how it was counted, and the export's file name without its folder. `consumption.count` data gains `period`
+  and, with a filter, `filter`; `consumption.namespaces` gains `period`.
 - `doctor`: a 403 on `lookup-self` hints that the token may have expired and names `vtbx reader`.
 - `reader` reads the policy `vault-toolbox-reader` before it writes and says when it replaced a different one.
 - A test fences `VaultWriter`: only `src/app/reader.ts` may import it.

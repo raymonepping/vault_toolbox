@@ -22,7 +22,7 @@ An output write failure exits 2.
 `;
 
 const USAGE = `usage: vtbx <doctor|clients|consumption|serve|add|reader|check|targets> [--addr URL]... [--namespace NS] [--timeout MS] [--json] [--no-color]
-       vtbx add ID --addr URL [--addr URL]... [--ca FILE] [--primary URL] [--label L] [--token-file F] [--targets FILE]
+       vtbx add ID --addr URL [--addr URL]... [--ca FILE] [--primary URL] [--label L] [--token-file F] [--entitlement N] [--targets FILE]
        vtbx reader ID [--ttl 24h] [--print] [--targets FILE]   (needs VAULT_TOKEN, an admin token; the only command that writes)
        vtbx check ID [--out DIR] [--targets FILE]   (health plus client counts in reports/ID/)
        vtbx targets [--targets FILE]
@@ -46,7 +46,7 @@ const COMMON = ['json', 'no-color', 'out'];
 const VAULT = ['addr', 'namespace', 'timeout'];
 const FLAGS: Record<string, string[]> = {
   doctor: [...COMMON, ...VAULT, 'target', 'targets'],
-  add: ['addr', 'ca', 'primary', 'label', 'token-file', 'targets'],
+  add: ['addr', 'ca', 'primary', 'label', 'token-file', 'entitlement', 'targets'],
   reader: ['ttl', 'print', 'targets'],
   check: ['out', 'targets'],
   targets: ['targets'],
@@ -185,7 +185,7 @@ async function dispatch(
       }
       const id = parsed.positionals[1];
       if (!id || parsed.positionals.length > 2) throw new UsageError('usage: vtbx add ID --addr URL ...');
-      const r = await addTarget({ id, addrs: v.addr ?? [], ca: v.ca, primary: v.primary, label: v.label, tokenFile: v['token-file'], targetsPath, root: ROOT });
+      const r = await addTarget({ id, addrs: v.addr ?? [], ca: v.ca, primary: v.primary, label: v.label, tokenFile: v['token-file'], entitlement: posInt('entitlement', v.entitlement), targetsPath, root: ROOT });
       io.stdout(r.lines.join('\n') + '\n');
       return 0;
     } catch (e) {

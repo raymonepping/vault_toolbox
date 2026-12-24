@@ -42,7 +42,7 @@
 
 Status: v0 built; live proof done (8b, below).
 
-- `policy/vault-toolbox-reader.hcl`: six `read` paths, nothing else.
+- `policy/vault-toolbox-reader.hcl`: six `read` paths, nothing else (eight since 2026-12-24: autopilot `read`, `sys/audit` `read` and `sudo`).
 - `.env.example`: `VTBX_ADDRS`, `VAULT_CACERT`, `VAULT_TOKEN_FILE`.
 - `make live` runs `scripts/live.sh`; `scripts/same-data.ts` exports `diffData` (ignores `data.nodes[].skew_s` and `data.checks[].token.ttl_s`), tested in `test/same-data.test.ts`.
 - `README.md`, `docs/usage.md`, `CHANGELOG.md` 0.1.0.
@@ -135,8 +135,48 @@ Decisions and evidence after Bob's review of 69bcbae (2026-12-24):
   `doctor` with a fake token printed the new expiry hint.
 - The close-out commit 69bcbae holds 24 files. It is pushed to public `main`, so it stays as it is; later work goes
   in one commit per topic.
-- key_rotation's reader token (minted 2026-12-18, 24 h) has expired, so `doctor` there shows two "token rejected"
-  fails with the `vtbx reader` hint. Re-minting needs a key_rotation admin token: `VAULT_TOKEN=... vtbx reader key_rotation`.
+- key_rotation's reader token (minted 2026-12-18, 24 h) has expired. Re-minting needs a key_rotation admin token:
+  `VAULT_TOKEN=... vtbx reader key_rotation`. Its saved target has no `primary`, so `check key_rotation` is a usage error
+  until `vtbx add key_rotation --primary https://localhost:18701 ...` sets one.
+
+`check` headline and expired token (2026-12-24, from `article/claude_opinion.md`, a private review):
+
+- The summary said "this month 32 clients (Vault answered 2026-06-01 to 2026-12-31)" above "last 12 mo 0 clients":
+  a seven-month window under a one-month label, and 12 months smaller than one. Now `this month` is the current
+  month's row with Vault's window and total in brackets, and `prior 12 mo` names its dates. Kept the folder name
+  `last-12-months/` so existing report paths stay.
+- A reader token past its 24 h TTL made every lab target red the next day. `check` now treats a 403/412 on
+  `lookup-self` as a stale credential: a `warn`, the clients steps skipped, one hint line, exit 0 when nothing else
+  fails. `doctor` alone keeps the `fail`: there the token is what you passed, and a rejection is a real error.
+- Live on 2026-12-24: `check disposable` printed "this month 32 clients in 2026-12 (Vault answered 2026-06-01 to
+  2026-12-31: 32)" and "prior 12 mo 0 clients, 2025-12-01 to 2026-11-30". `check key_rotation` (expired token, a
+  scratch targets copy with `primary` set) printed "healthy: 2 clusters, 2 nodes, 0 fail, 2 warn", both windows
+  "skipped, token rejected", the one hint line, exit 0; before, the same token gave 2 fails and exit 1.
+
+Entitlement, doctor checks and export reports (2026-12-24, the rest of the same review):
+
+- Entitlement: an optional `entitlement` on the target (`vtbx add ID --entitlement N`). `check` passes it to this
+  month only, because Vault answers that query with its own period, the one a licence counts; the `prior 12 mo`
+  window ends before this month and is not compared.
+- doctor gains `tls_cert`, `seal_health`, `replication_dr`/`replication_perf`, `autopilot` and `audit`. Measured
+  before building: `sys/replication/status` and `sys/seal-backend-status` answer 200 without a token on 2.2.2 and
+  2.0.4; `sys/storage/raft/autopilot/state` and `sys/audit` answer 403 to the old reader token. After the policy
+  change, `read` is enough for autopilot and `read` plus `sudo` for audit. Community 2.0.4 answers replication with
+  one top-level `mode`. key_rotation's vault-1 reports its transit seal `healthy` with `fully_wrapped: false`; doctor
+  does not grade `fully_wrapped`, its meaning for one seal is not clear enough to call it a fault.
+- Not built: the transit seal token's TTL. It lives on the seal Vault, out of reach of this Vault's reader token;
+  `seal_health` sees the seal once it has failed. An audit device that stopped writing has no read-only signal.
+- `doctor.ts` stayed at 266 lines: the shared helpers moved to `doctor-base.ts`, the new checks live in
+  `doctor-ops.ts` (121 lines).
+- Export reports: the consumption Markdown is now `src/render/handover.ts`, written for the person who sent the
+  export. Doctor and clients Markdown are unchanged lab output. The source is shown as a file name only.
+- Live on 2026-12-24: `vtbx reader disposable` replaced the policy; `doctor --target disposable` 11 ok, 5 info, 0 warn,
+  0 fail with "1 device: file/ (file)", "healthy, 1 voter, failure tolerance 0", "shamir healthy", "expires in 396
+  days (2028-01-25)", "replication disabled". `doctor --target key_rotation` (expired token): "transit healthy" on
+  18701, both TLS certificates 745 days. `check disposable` with `entitlement: 100` in a scratch targets copy:
+  "entitlement  32 of 100 clients, under by 68 (2026-06-01 to 2026-12-31)", exit 0.
+- `make verify` 290/290 (tsc, shellcheck, gitleaks clean), `make ui-test` 94/94,
+  `make e2e LICENSE_ENV=../vault_disposable/.env` 9 of 9 ok.
 
 UI build reviews (plan `docs/superpowers/plans/2026-12-18-vtbx-serve-ui.md`), copied from the build ledger because
 `.superpowers/sdd/` (git-ignored scratch) no longer holds it. Task 3's end tree was a placeholder in the ledger line;

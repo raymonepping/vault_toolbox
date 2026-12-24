@@ -108,6 +108,8 @@ export function countClients(
   }
 
   const data = {
+    period: { start: doc.start_time, end: doc.end_time },
+    ...(f ? { filter: { exclude: f.exclude.map((re) => re.source).sort(cmp), non_production: f.nonProduction.map((re) => re.source).sort(cmp) } } : {}),
     totals: { reported, summed_namespaces: filtered, summed_mounts: sum(mounts) },
     namespaces, mounts, reconciliation, months,
     ...(entitlement ? { entitlement } : {}),
@@ -210,5 +212,5 @@ export function namespacePrefixes(
       detail: `${p.prefix} holds ${plural(p.clients_sum, 'client')} (${(p.share_of_total * 100).toFixed(2)}% of the total).`,
       evidence: { prefix: p.prefix, clients_sum: p.clients_sum, namespaces_count: p.namespaces_count },
     }))];
-  return makeReport('consumption.namespaces', { source: opts.source ?? `${doc.start_time}..${doc.end_time}` }, findings, { prefixes, suggested_excludes }, opts.now);
+  return makeReport('consumption.namespaces', { source: opts.source ?? `${doc.start_time}..${doc.end_time}` }, findings, { period: { start: doc.start_time, end: doc.end_time }, prefixes, suggested_excludes }, opts.now);
 }

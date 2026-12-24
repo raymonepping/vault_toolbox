@@ -11,6 +11,8 @@ export interface Target {
   token_file: string;
   /** The address reader and clients use; serve ignores it. */
   primary?: string;
+  /** Clients the licence allows; `check` compares it with this month's answer from Vault. */
+  entitlement?: number;
 }
 
 export function loadTargets(path: string, root: string): Target[] {
@@ -38,7 +40,9 @@ export function loadTargets(path: string, root: string): Target[] {
     if (typeof t.token_file !== 'string' || !t.token_file) return bad(`${t.id}: token_file is required`);
     if (t.ca_cert !== undefined && typeof t.ca_cert !== 'string') return bad(`${t.id}: ca_cert must be a string`);
     if (t.primary !== undefined && typeof t.primary !== 'string') return bad(`${t.id}: primary must be a string`);
-    return { id: t.id, label: typeof t.label === 'string' && t.label ? t.label : t.id, addrs: addrs as string[], ca_cert: t.ca_cert, token_file: t.token_file, ...(t.primary ? { primary: t.primary } : {}) };
+    const ent = t.entitlement;
+    if (ent !== undefined && !(typeof ent === 'number' && Number.isInteger(ent) && ent > 0)) return bad(`${t.id}: entitlement must be a positive whole number`);
+    return { id: t.id, label: typeof t.label === 'string' && t.label ? t.label : t.id, addrs: addrs as string[], ca_cert: t.ca_cert, token_file: t.token_file, ...(t.primary ? { primary: t.primary } : {}), ...(ent !== undefined ? { entitlement: ent as number } : {}) };
   });
 }
 

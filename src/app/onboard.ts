@@ -24,7 +24,7 @@ export async function healthOf(addr: string, cfg: Config): Promise<Health> {
 }
 
 export async function addTarget(o: {
-  id: string; addrs: string[]; ca?: string; primary?: string; label?: string; tokenFile?: string;
+  id: string; addrs: string[]; ca?: string; primary?: string; label?: string; tokenFile?: string; entitlement?: number;
   targetsPath: string; root: string;
 }): Promise<{ lines: string[]; target: Target; updated: boolean }> {
   if (!/^[a-z0-9_-]+$/.test(o.id)) throw new UsageError('id must match ^[a-z0-9_-]+$');
@@ -67,6 +67,7 @@ export async function addTarget(o: {
     ...(ca ? { ca_cert: rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : ca } : {}),
     token_file: o.tokenFile ?? join('.secrets', `${o.id}-reader-token`),
     ...(primary ? { primary } : {}),
+    ...(o.entitlement !== undefined ? { entitlement: o.entitlement } : {}),
   };
   const updated = existing.some((t) => t.id === o.id);
   saveTargets(o.targetsPath, o.root, [...existing.filter((t) => t.id !== o.id), target]);

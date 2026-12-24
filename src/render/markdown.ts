@@ -1,4 +1,5 @@
 import type { Report } from '../contract.ts';
+import { toHandover } from './handover.ts';
 
 type Row = Record<string, unknown>;
 const cellText = (v: unknown): string =>
@@ -16,18 +17,6 @@ function dataSections(report: Report, top: number): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   if (report.kind === 'doctor') {
     out.push(['Nodes', table([['addr', 'Address'], ['mode', 'Mode'], ['version', 'Version'], ['enterprise', 'Enterprise'], ['sealed', 'Sealed'], ['seal_type', 'Seal'], ['cluster_name', 'Cluster'], ['skew_s', 'Skew (s)']], list(d.nodes))]);
-  } else if (report.kind === 'consumption.namespaces') {
-    out.push(['Prefixes', table([['prefix', 'Prefix'], ['namespaces_count', 'Namespaces'], ['clients_sum', 'Clients'], ['share_of_total', 'Share']], list(d.prefixes))]);
-    out.push(['Suggested excludes', table([['pattern', 'Pattern']], ((d.suggested_excludes as string[]) ?? []).map((pattern) => ({ pattern })))]);
-  } else if (report.kind === 'consumption.diff') {
-    const s = d.summary as Row;
-    const ns = list(d.namespaces);
-    const pick = (names: unknown) => ((names as string[]) ?? []).map((n) => ns.find((r) => r.namespace === n)).filter((r): r is Row => !!r);
-    const cols: Array<[string, string]> = [['namespace', 'Namespace'], ['old_clients', 'Old'], ['new_clients', 'New'], ['delta_clients', 'Delta']];
-    out.push(['Summary', table([['old_clients', 'Old'], ['new_clients', 'New'], ['delta', 'Delta'], ['pct_change', 'Change %']], [s])]);
-    out.push([`Top ${top} up`, table(cols, pick(d.top_up).slice(0, top))]);
-    out.push([`Top ${top} down`, table(cols, pick(d.top_down).slice(0, top))]);
-    out.push(['Non-production movers', table(cols, pick(d.non_production_movers))]);
   } else {
     out.push([`Namespaces (top ${top})`, table([['namespace', 'Namespace'], ['non_production', 'Non-prod'], ...COUNT_COLS], list(d.namespaces).slice(0, top))]);
     out.push([`Mounts (top ${top})`, table([['namespace', 'Namespace'], ['mount_path', 'Mount'], ['mount_type', 'Type'], ...COUNT_COLS], list(d.mounts).slice(0, top))]);
@@ -39,6 +28,8 @@ function dataSections(report: Report, top: number): Array<[string, string]> {
 }
 
 export function toMarkdown(report: Report, opts: { top: number }): string {
+  // Consumption reports are what you send back with the export; doctor and clients stay lab output.
+  if (report.kind.startsWith('consumption.')) return toHandover(report, opts.top);
   const target = Object.entries(report.target).map(([k, v]) => `- ${k}: ${cellText(v)}`);
   const parts = [
     `# vault_toolbox ${report.instrument}\n`,

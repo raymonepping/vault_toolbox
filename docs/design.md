@@ -18,8 +18,10 @@ Approved 2026-12-18.
 - `doctor`: every node of a cluster, not one address. Per node: reachability,
   health mode (from the `sys/health` status code), initialized, sealed, seal
   type, version and edition, licence state and expiry, clock skew against the
-  host. Cluster: exactly one active node, one version across nodes, the token's
-  own TTL and policies, mount and auth-method counts. Plain-English hints.
+  host, TLS certificate expiry, seal backend health. Cluster: exactly one active
+  node, one version across nodes, the token's own TTL and policies, mount and
+  auth-method counts, replication state, raft autopilot health, audit devices.
+  Plain-English hints.
 - `clients`: Vault's own activity counters (`sys/internal/counters/activity`,
   `sys/internal/counters/config`), the way Vault counts billable clients. No
   walking of token accessors.
@@ -27,7 +29,8 @@ Approved 2026-12-18.
   the live fetch: per-namespace and per-mount counts, reported vs summed totals,
   reconciliation, months, entitlement, prefix rollup, year-over-year diff with
   top movers and non-production movers, exclude filters.
-- Outputs: JSON (source of truth), Markdown, CSV.
+- Outputs: JSON (source of truth), Markdown, CSV. The consumption Markdown is a
+  report to hand back with the export; doctor and clients Markdown is lab output.
 
 ## Non-goals (now)
 
@@ -82,7 +85,10 @@ One JSON `Report` (`src/contract.ts`); the CLI and the `vtbx serve` API return t
 - Finding `subject` is exactly one of: a node address (`https://host:port`), `cluster:<cluster_name>`,
   or `report` (the whole report; per-namespace findings carry the namespace in `evidence`).
 - `doctor` data: `nodes`, and `checks`: one entry per cluster that accepted the token, with `from`
-  (the node address that answered), `cluster`, `token`, `license`, `mounts`, `auths`.
+  (the node address that answered), `cluster`, `token`, `license`, `mounts`, `auths`, `autopilot`, `audit_devices`.
+- `consumption.count` data: `period` (the export's start and end), `filter` (the exclude and non-production
+  patterns, only when a filter was given), `totals`, `namespaces`, `mounts`, `reconciliation`, `months`,
+  `entitlement`. `consumption.namespaces` data: `period`, `prefixes`, `suggested_excludes`.
 - Findings sort by subject, id, detail. Time appears only in `generated_at`.
 
 ## Test target

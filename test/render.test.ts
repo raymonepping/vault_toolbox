@@ -74,18 +74,45 @@ test('toMarkdown limits the namespaces table to top', () => {
 });
 
 test('count markdown: reconciliation and entitlement', () => {
-  const md = toMarkdown(countClients(doc(), { top: 5, entitlement: 100, now: NOW }), { top: 5 });
+  const md = toMarkdown(countClients(doc(), { top: 5, entitlement: 100, now: NOW, source: 'activity-2026.json' }), { top: 5 });
   assert.ok(nsRows(md, 'Reconciliation').some((l) => l.includes('| payments/ | 20 | 22 | 2 | 2 |')));
-  assert.ok(nsRows(md, 'Entitlement').some((l) => l.includes('| 100 | 50 | under | 50 |')));
+  assert.ok(md.includes('Against an entitlement of 100 clients, that is 50 under it.'), md);
   assert.ok(md.includes('| Namespace | Namespace clients |'));
+});
+
+test('count markdown reads as a report to hand over: summary first, plain cells, method and source at the end', () => {
+  const md = toMarkdown(countClients(doc(), { top: 5, now: NOW, source: 'activity-2026.json' }), { top: 5 });
+  const lines = md.split('\n');
+  assert.equal(lines[0], '# Vault client consumption');
+  assert.match(lines[2]!, /^50 clients between 2026-01-01 and 2026-12-31: \d+ entity, \d+ non-entity, \d+ ACME and \d+ secret sync\.$/);
+  const heads = lines.filter((l) => l.startsWith('## '));
+  assert.deepEqual(heads, ['## Points to check', '## Namespaces', '## Mounts', '## Months', '## Reconciliation', '## How this was counted']);
+  assert.ok(nsRows(md, 'Points to check').length === 0 && /payments\/ reports 20 clients; its 2 mounts sum to 22/.test(md));
+  assert.ok(nsRows(md, 'Months').every((l) => /^\| \d{4}-\d{2} \|/.test(l)));
+  assert.ok(!/\| (true|false) \|/.test(md) && !md.includes('_none_') && !md.includes('generated_at'));
+  assert.ok(md.includes('`activity-2026.json`'));
+  assert.ok(md.includes('vault_toolbox 0.4.0') || /vault_toolbox \d+\.\d+\.\d+/.test(md));
+  assert.ok(md.includes('2026-12-18 10:00 UTC'));
+  assert.equal(md.includes('—'), false);
+});
+
+test('count markdown without problems says so instead of empty tables', () => {
+  const clean = normalizeActivity({ data: { start_time: '2026-06-01T00:00:00Z', end_time: '2026-12-31T23:59:59Z', total: { clients: 2, entity_clients: 2 },
+    by_namespace: [{ namespace_path: '', counts: { clients: 2, entity_clients: 2 }, mounts: [{ mount_path: 'auth/userpass/', mount_type: 'userpass/', counts: { clients: 2, entity_clients: 2 } }] }], months: [] } }, 'x');
+  const md = toMarkdown(countClients(clean, { top: 5, now: NOW }), { top: 5 });
+  assert.ok(md.includes('None: the total, the namespaces and the months agree.'), md);
+  assert.ok(md.includes('Every namespace total equals the sum of its mounts.'));
+  assert.ok(md.includes('Vault gave no month rows for this period.'));
 });
 
 test('diff markdown and csv cell', () => {
   const f = readFilter(fx('filter.json'));
   const r = diffClients(docOf('activity-2025.json'), docOf('activity-2026.json'), { filter: f, top: 5, now: NOW });
   const md = toMarkdown(r, { top: 5 });
-  assert.ok(nsRows(md, 'Summary').some((l) => l.includes('26.67')));
-  assert.ok(nsRows(md, 'Top 5 up').some((l) => l.startsWith('| payments/ |')));
+  assert.equal(md.split('\n')[0], '# Vault client consumption, two periods compared');
+  assert.match(md, /^Clients went from \d+ \(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\) to \d+ \(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\): [+-]\d+, [+-]26\.67%\.$/m);
+  assert.ok(nsRows(md, 'Largest increases').some((l) => l.startsWith('| payments/ |')));
+  assert.ok(md.includes('## How this was compared'));
   const lines = toCsv((r.data as any).namespaces, { locale: 'eu' }).split('\n');
   assert.equal(lines[0], 'namespace;old_clients;new_clients;delta_clients;old_mounts;new_mounts;delta_mounts;non_production');
   assert.ok(lines.includes('payments/;10;20;10;1;2;1;false'), 'every cell of a growing namespace');
@@ -95,10 +122,11 @@ test('diff markdown and csv cell', () => {
 test('namespaces markdown', () => {
   const r = namespacePrefixes(docOf('activity-2026.json'), { suggestThresholdPct: 30, now: NOW });
   const md = toMarkdown(r, { top: 5 });
-  assert.ok(nsRows(md, 'Prefixes').some((l) => l.startsWith('| payments/ |')));
+  assert.equal(md.split('\n')[0], '# Vault namespaces by prefix');
+  assert.ok(nsRows(md, 'Prefixes').some((l) => l.startsWith('| payments/ |') && /\d+\.\d% \|$/.test(l)));
   const ex = (r.data as any).suggested_excludes as string[];
   assert.ok(ex.length > 0);
-  assert.ok(nsRows(md, 'Suggested excludes').some((l) => l.includes(ex[0]!.replaceAll('|', '\\|'))));
+  assert.ok(md.includes(`- \`${ex[0]}\``), md);
 });
 
 test('doctor markdown nodes row', () => {
@@ -137,4 +165,9 @@ test('writeReport removes stale csv and md of its base, nothing else', async () 
   } finally {
     await rm(d, { recursive: true, force: true });
   }
+});
+
+test('handover markdown names the export file, never the folder it came from', () => {
+  const md = toMarkdown(countClients(doc(), { top: 5, now: NOW, source: '/Users/someone/exports/activity-2026.json' }), { top: 5 });
+  assert.ok(md.includes('`activity-2026.json`') && !md.includes('/Users/someone'));
 });

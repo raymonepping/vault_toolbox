@@ -34,3 +34,29 @@ test('a cert the configured CA did not sign is refused even with NODE_TLS_REJECT
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an https reply carries the server certificate expiry; certFinding grades it', async () => {
+  const { certFinding } = await import('../src/instruments/doctor.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'vtbx-tls-'));
+  const server = createServer({ key: '', cert: '' }, (_q, r) => r.end('{}'));
+  try {
+    selfSigned(dir, 'server');
+    server.setSecureContext({ key: readFileSync(join(dir, 'server.key')), cert: readFileSync(join(dir, 'server.pem')) });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const addr = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const c = new VaultClient(addr, { addrs: [addr], caCert: join(dir, 'server.pem'), timeoutMs: 2000, retries: 0 });
+    const r = await c.get('/v1/sys/health');
+    const left = Date.parse(r.cert_not_after!) - Date.now();
+    assert.ok(left > 0 && left <= 2 * 86_400_000, r.cert_not_after);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const now = new Date('2026-12-18T10:00:00Z');
+  assert.equal(certFinding('a', '2026-12-17T10:00:00.000Z', now).severity, 'fail');
+  assert.equal(certFinding('a', '2026-12-30T10:00:00.000Z', now).severity, 'warn');
+  const ok = certFinding('a', '2027-06-18T10:00:00.000Z', now);
+  assert.equal(ok.severity, 'ok');
+  assert.equal(ok.detail, 'expires in 182 days (2027-06-18)');
+});

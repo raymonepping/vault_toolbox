@@ -192,3 +192,9 @@ test('reader: a hand-edited policy of its name is replaced, and the success line
     } finally { await v.close(); }
   }
 });
+
+test('the reader policy only reads: read everywhere, sudo only on sys/audit', () => {
+  const blocks = [...policyText.matchAll(/path "([^"]+)" \{\s*capabilities = \[([^\]]*)\]/g)].map((m) => [m[1]!, m[2]!.replace(/[\s"]/g, '')] as const);
+  assert.equal(blocks.length, 8);
+  for (const [path, caps] of blocks) assert.equal(caps, path === 'sys/audit' ? 'read,sudo' : 'read', path);
+});

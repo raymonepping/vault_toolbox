@@ -125,7 +125,7 @@ test('cluster checks: split brain, zero active, version mismatch, two clusters o
   r = await run([node(), node({ standby: true, version: '1.19.1+ent' })]);
   assert.equal(r.report.findings.find((f) => f.subject === 'cluster:c1' && f.severity === 'warn')!.id, 'doctor.cluster_versions');
   r = await run([node(), node({ cluster_name: 'c2' })]);
-  const cl = r.report.findings.filter((f) => f.subject.startsWith('cluster:'));
+  const cl = r.report.findings.filter((f) => f.id.startsWith('doctor.cluster_'));
   assert.ok(cl.length >= 2 && cl.every((f) => f.severity === 'ok'));
 });
 
@@ -375,4 +375,92 @@ test('412 from a performance secondary counts as a token not valid on that clust
   const r = await run([node(), node({ cluster_name: 'c2' }, 200, { '/v1/auth/token/lookup-self': () => ({ status: 412 }) })]);
   assert.equal(r.report.findings.some((f) => f.severity === 'warn' || f.severity === 'fail'), false);
   assert.equal(find(r.report.findings, 'token_scope', 'cluster:c2')!.detail, 'token not valid on this cluster; authenticated checks skipped');
+});
+
+// Checks added from article/claude_opinion.md item 3: what has broken the labs, not only "answers and is unsealed".
+const sev = (fs: Finding[], id: string) => find(fs, id)?.severity;
+
+test('replication: a disconnected DR secondary is a fail on the primary cluster; a streaming perf secondary is ok', async () => {
+  const rep = (data: unknown): Routes => ({ '/v1/sys/replication/status': () => ({ status: 200, body: { data } }) });
+  let { report } = await run([node({}, 200, rep({
+    dr: { mode: 'primary', state: 'running', known_secondaries: ['dr-1'], secondaries: [{ node_id: 'dr-1', connection_status: 'disconnected', last_heartbeat: '2026-12-18T09:00:00Z' }] },
+    performance: { mode: 'disabled' },
+  }))]);
+  let f = find(report.findings, 'replication_dr', 'cluster:c1')!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /dr-1 disconnected/);
+  assert.equal(find(report.findings, 'replication_perf'), undefined);
+  ({ report } = await run([node({}, 200, rep({ dr: { mode: 'disabled' }, performance: { mode: 'secondary', state: 'stream-wals', connection_state: 'ready', primaries: [{ connection_status: 'connected' }] } }))]));
+  assert.equal(sev(report.findings, 'replication_perf'), 'ok');
+  ({ report } = await run([node({}, 200, rep({ dr: { mode: 'disabled' }, performance: { mode: 'secondary', state: 'merkle-sync', connection_state: 'ready', primaries: [] } }))]));
+  assert.equal(sev(report.findings, 'replication_perf'), 'warn');
+  ({ report } = await run([node({}, 200, rep({ dr: { mode: 'secondary', state: 'idle', connection_state: 'transient_failure', primaries: [] }, performance: { mode: 'disabled' } }))]));
+  assert.equal(sev(report.findings, 'replication_dr'), 'fail');
+  ({ report } = await run([node({}, 200, rep({ dr: { mode: 'primary', state: 'running', known_secondaries: [], secondaries: [] }, performance: { mode: 'disabled' } }))]));
+  assert.equal(sev(report.findings, 'replication_dr'), 'warn');
+  for (const data of [{ dr: { mode: 'disabled' }, performance: { mode: 'disabled' } }, { mode: 'disabled' }]) {
+    ({ report } = await run([node({}, 200, rep(data))]));
+    assert.equal(find(report.findings, 'replication')!.detail, 'replication disabled');
+    assert.equal(sev(report.findings, 'replication'), 'info');
+  }
+});
+
+test('replication is asked once per cluster, without a token', async () => {
+  const vs = await Promise.all([node(), node({ standby: true })].map((r) => startFakeVault(r)));
+  try {
+    await runDoctor(vs.map((v) => new VaultClient(v.addr, cfg)), { now: NOW });
+    const calls = vs.flatMap((v) => v.calls.filter((c) => c.path === '/v1/sys/replication/status'));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.token, undefined);
+  } finally { await Promise.all(vs.map((v) => v.close())); }
+});
+
+test('autopilot: unhealthy is a fail naming the server; no failure tolerance with several voters is a warn', async () => {
+  const ap = (r: { status: number; body: unknown }): Routes => ({ '/v1/sys/storage/raft/autopilot/state': () => r });
+  const servers = { 'vault-1': { healthy: true, status: 'leader' }, 'vault-2': { healthy: false, status: 'voter' }, 'vault-3': { healthy: true, status: 'voter' } };
+  let { report } = await run([node({}, 200, ap({ status: 200, body: { data: { healthy: false, failure_tolerance: 0, voters: ['vault-1', 'vault-2', 'vault-3'], servers } } }))]);
+  let f = find(report.findings, 'autopilot')!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /2 of 3 servers healthy/);
+  assert.match(f.detail, /vault-2/);
+  ({ report } = await run([node({}, 200, ap({ status: 200, body: { data: { healthy: true, failure_tolerance: 0, voters: ['vault-1', 'vault-2'], servers: {} } } }))]));
+  assert.equal(sev(report.findings, 'autopilot'), 'warn');
+  ({ report } = await run([node({}, 200, ap({ status: 200, body: { data: { healthy: true, failure_tolerance: 0, voters: ['vault-1'], servers: { 'vault-1': { healthy: true } } } } }))]));
+  f = find(report.findings, 'autopilot')!;
+  assert.equal(f.severity, 'ok');
+  assert.match(f.detail, /failure tolerance 0/);
+  ({ report } = await run([node({}, 200, ap({ status: 403, body: { errors: ['permission denied'] } }))]));
+  f = find(report.findings, 'autopilot')!;
+  assert.equal(f.severity, 'warn');
+  assert.match(f.hint!, /vtbx reader/);
+  ({ report } = await run([node({}, 200, ap({ status: 400, body: { errors: ['raft storage is not in use'] } }))]));
+  assert.equal(sev(report.findings, 'autopilot'), 'info');
+});
+
+test('audit: no device is a warn, devices are listed, a 403 names read and sudo', async () => {
+  const au = (r: { status: number; body: unknown }): Routes => ({ '/v1/sys/audit': () => r });
+  let { report } = await run([node({}, 200, au({ status: 200, body: { data: {} } }))]);
+  assert.equal(sev(report.findings, 'audit'), 'warn');
+  ({ report } = await run([node({}, 200, au({ status: 200, body: { data: { 'file/': { type: 'file' }, 'sock/': { type: 'socket' } } } }))]));
+  const f = find(report.findings, 'audit')!;
+  assert.equal(f.severity, 'ok');
+  assert.equal(f.detail, '2 devices: file/ (file), sock/ (socket)');
+  ({ report } = await run([node({}, 200, au({ status: 403, body: { errors: ['permission denied'] } }))]));
+  assert.match(find(report.findings, 'audit')!.hint!, /read and sudo on sys\/audit/);
+});
+
+test('seal health: an unhealthy seal backend is a fail with the seal token hint; healthy is ok', async () => {
+  const sb = (body: unknown): Routes => ({ '/v1/sys/seal-backend-status': () => ({ status: 200, body }) });
+  let { report } = await run([node({}, 200, sb({ healthy: false, unhealthy_since: '2026-12-18T09:00:00Z', backends: [{ name: 'transit', healthy: false, unhealthy_since: '2026-12-18T09:00:00Z' }] }))]);
+  const f = find(report.findings, 'seal_health')!;
+  assert.equal(f.severity, 'fail');
+  assert.match(f.detail, /transit unhealthy since 2026-12-18T09:00:00Z/);
+  assert.match(f.hint!, /seal token/);
+  ({ report } = await run([node({}, 200, sb({ healthy: true, backends: [{ name: 'transit', healthy: true }] }))]));
+  assert.equal(find(report.findings, 'seal_health')!.detail, 'transit healthy');
+});
+
+test('the new checks stay quiet on an older Vault: a 404 is info, never a warn or fail', async () => {
+  const { report } = await run([node()]);
+  for (const id of ['replication', 'autopilot', 'audit', 'seal_health']) assert.equal(sev(report.findings, id), 'info', id);
 });

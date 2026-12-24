@@ -194,3 +194,20 @@ test('clients --target asks only the primary', async () => {
     assert.ok(b.calls.length > 0);
   } finally { await a.close(); await b.close(); }
 });
+
+test('add: --entitlement N is saved; a non-positive or fractional value is refused, in the file too', async () => {
+  const s = setup();
+  const v = await node();
+  try {
+    const code = await main(['add', 't1', '--addr', v.addr, '--entitlement', '250', '--targets', s.targetsPath], {}, { stdout: () => {}, stderr: () => {} });
+    assert.equal(code, 0);
+    assert.equal(loadTargets(s.targetsPath, s.root)[0]!.entitlement, 250);
+    const err: string[] = [];
+    assert.equal(await main(['add', 't1', '--addr', v.addr, '--entitlement', '0', '--targets', s.targetsPath], {}, { stdout: () => {}, stderr: (x) => err.push(x) }), 2);
+    assert.match(err.join(''), /entitlement/);
+  } finally { await v.close(); }
+  for (const bad of [0, -1, 2.5, '100']) {
+    writeFileSync(s.targetsPath, JSON.stringify({ targets: [{ id: 't1', addrs: ['http://127.0.0.1:1'], token_file: 'x', entitlement: bad }] }));
+    assert.throws(() => loadTargets(s.targetsPath, s.root), /entitlement must be a positive whole number/);
+  }
+});

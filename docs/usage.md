@@ -11,7 +11,7 @@ and the report files that `--out`, `check` and Save write locally.
 | `add ID --addr URL...` | Health-probes a Vault and saves it as a target | none |
 | `targets` | Lists saved targets and whether each has a token file | none |
 | `reader ID` | Mints the read-only token into the target's token file | admin, `$VAULT_TOKEN` |
-| `check ID` | `doctor` plus client counts for this month and 12 months, reports in `reports/ID/` | reader |
+| `check ID` | `doctor` plus client counts for this month and the 12 months before it, reports in `reports/ID/` | reader |
 | `doctor` | Health per node and per cluster | reader, optional |
 | `clients` | Client counts for a window, optional entitlement | reader |
 | `consumption count\|diff\|namespaces` | Analyses activity exports, no Vault needed | none |
@@ -53,9 +53,24 @@ active node, whatever the address order. A cluster that rejects the token while 
 `info` finding `doctor.token_scope`; if no cluster accepts it, `doctor.token` fails. Repeated addresses count once.
 A DR secondary is `info`, and its cluster skips the token call (one `doctor.token_scope` info says so).
 Results of those checks are in `data.checks`, one entry per cluster with `from` (the node that answered).
-Clusters are checked at once, and so are a cluster's licence, mounts and auth methods. The health, seal and token
-calls of one node run one after another, so a node that hangs after answering health can cost up to three timeout
-windows (the licence, mounts and auth calls share one).
+Clusters are checked at once, and so are a cluster's licence, mounts, auth methods, autopilot and audit devices. The
+health, seal, seal health and token calls of one node run one after another, so a node that hangs after answering health
+can cost up to four timeout windows (the authenticated calls after the token share one).
+
+The checks for what breaks running clusters:
+
+| Check | Where | Needs | `fail` | `warn` |
+| --- | --- | --- | --- | --- |
+| `tls_cert` | each https node | nothing | certificate expired | under 30 days left |
+| `seal_health` | each node, `sys/seal-backend-status` | nothing | a seal backend is unhealthy | |
+| `replication_dr`, `replication_perf` | each cluster, `sys/replication/status` | nothing | a secondary disconnected, a secondary not streaming | catching up (merkle), a primary with no secondaries |
+| `autopilot` | each cluster, `sys/storage/raft/autopilot/state` | `read` | autopilot unhealthy (names the servers) | failure tolerance 0 with more than one voter |
+| `audit` | each cluster, `sys/audit` | `read`, `sudo` | | no audit device enabled |
+
+A 404 on any of them (an older Vault, or Community without the feature) is an `info`. A 403 is a `warn` whose hint
+says to rerun `vtbx reader`, which writes the current policy. Two limits: a transit seal's token TTL lives on the seal
+Vault, so doctor sees the seal only once it is unhealthy; and Vault has no read-only call that says whether an audit
+device is still writing, so `audit` lists the devices and nothing more.
 
 ### clients
 
@@ -91,6 +106,11 @@ node src/cli.ts consumption namespaces --file activity.json --suggest-threshold 
 - `diff --old F --new F [--filter F] [--top N] [--out DIR] [--csv-locale en|eu] [--json]`
 - `namespaces --file F [--filter F] [--suggest-threshold PCT] [--out DIR] [--json]`
 
+The Markdown files of `consumption` (`--out`) are written to hand back to whoever sent the export: a summary in
+sentences first (the period, the total by kind, the entitlement when given), then the points to check, the tables
+(months as `YYYY-MM`) and how it was counted. They name the export by its file name only, never its folder. The JSON
+keeps every finding; the CSV files keep every row.
+
 A bad filter regex or a file that is not JSON exits 2 and writes nothing. The error names the file, never its content.
 A count given as a numeric string (`"12"`) counts as its number, with a `warn` `consumption.numeric_strings` saying
 how many fields were strings. Any other non-number in a count field exits 2 and names the field path.
@@ -116,6 +136,7 @@ vtbx clients --target lab
   address answers, the id is not `^[a-z0-9_-]+$`, the address breaks the TLS rules, or the file is invalid.
 - With one cluster that has an active node, `add` stores its address as `primary`. With several, pass `--primary URL`.
   `clients --target` asks the primary; `serve` ignores it.
+- `--entitlement N` stores the number of clients the licence allows; `check` compares it with this month's answer.
 - `--token-file` defaults to `.secrets/<id>-reader-token`. `--target` cannot be combined with `--addr` or `VTBX_ADDRS`.
 - `--targets FILE` works on all of these. Only `add` creates the file; a missing file counts as no targets, so `serve` starts with an empty list.
 
@@ -154,23 +175,35 @@ full months on `primary`, and a `consumption count` on each export. Reports go t
 `doctor.*`, `this-month/` and `last-12-months/`. A run replaces the files of its previous run.
 
 The token is the target's token file when it exists, else `$VAULT_TOKEN`, else none; with none the clients steps
-are skipped. A rejected token file is a `doctor.token` fail with the hint `run: vtbx reader ID`, never a retry
-with `$VAULT_TOKEN`. The summary is at most 6 lines:
+are skipped. A rejected token file is never retried with `$VAULT_TOKEN`. The summary is at most 6 lines:
 
 ```text
 vault_sync   healthy: 2 clusters, 4 nodes, 0 fail, 0 warn
-this month   5 clients (Vault answered 2026-06-01 to 2026-12-31)
-last 12 mo   0 clients (no activity 2025-12-01 to 2026-11-30)
+this month   5 clients in 2026-12 (Vault answered 2026-06-01 to 2026-12-31: 7)
+prior 12 mo  0 clients, 2025-12-01 to 2026-11-30
 reports      reports/vault_sync/
 ```
+
+- `this month` is the current UTC month's row. Vault often answers a one-month query with its whole period;
+  the period and its total then follow in brackets. Without a month row in the answer, the line gives the period
+  total and says so.
+- `prior 12 mo` is the 12 full months before this one, so it never includes this month's clients.
+- With an `entitlement` on the target, a line such as `entitlement  32 of 100 clients, under by 68 (2026-06-01 to
+  2026-12-31)` compares it with the window Vault answered for this month, usually its whole period. Over is a `fail`.
+- A rejected token (403 or 412, usually a reader token past its TTL) is a stale credential, not a sick cluster:
+  `check` turns that `doctor.token` fail into a `warn`, skips the clients steps and ends with one line,
+  `token rejected (expired or revoked?): run vtbx reader ID`. Run alone, `doctor` still reports it as a `fail`.
 
 Exit 1 when any report has a `fail`, 2 for an unknown id, a bad targets file or a target without `primary`.
 
 ## Reader policy
 
-`policy/vault-toolbox-reader.hcl` grants `read` on exactly six paths: `sys/license/status`,
+`policy/vault-toolbox-reader.hcl` grants `read` on exactly eight paths: `sys/license/status`,
 `sys/mounts`, `sys/auth`, `sys/internal/counters/activity`, `sys/internal/counters/config`,
-`auth/token/lookup-self`. Health and seal-status are unauthenticated.
+`auth/token/lookup-self`, `sys/storage/raft/autopilot/state` and `sys/audit`. `sys/audit` also needs `sudo`, which
+Vault requires to list audit devices; no path allows create, update, delete or list. Health, seal-status,
+seal-backend-status and replication status are unauthenticated. A token minted before 2026-12-24 lacks the last two
+paths: `doctor` shows a `warn` for each until `vtbx reader` runs again.
 
 ## Mint a reader token by hand (key_rotation lab)
 
@@ -269,6 +302,8 @@ HTTP on loopback, so this is not protection against an attacker with root or a d
 - `token_file`: required (`add` sets `.secrets/<id>-reader-token`). Relative paths are read from the repo root;
   `add` stores a `ca_cert` inside the repo as a relative path and one outside it as an absolute path.
 - `primary`: optional, the active node `reader`, `clients --target` and `check` use; `add` sets it.
+- `entitlement`: optional, a positive whole number of clients; `check` adds an `entitlement` line and a
+  `consumption.entitlement` finding (`ok` under, `warn` exactly at, `fail` over).
 
 A bad file stops serve with exit 2 and names the problem. A token file that is missing or empty
 shows as `token missing` in the UI: Health still runs the checks that need no token, Clients is
@@ -328,8 +363,8 @@ run on 2026-12-24 printed:
 
 ```text
 disposable   healthy: 1 cluster, 1 node, 0 fail, 0 warn
-this month   32 clients (Vault answered 2026-06-01 to 2026-12-31)
-last 12 mo   0 clients (no activity 2025-12-01 to 2026-11-30)
+this month   32 clients in 2026-12 (Vault answered 2026-06-01 to 2026-12-31: 32)
+prior 12 mo  0 clients, 2025-12-01 to 2026-11-30
 ```
 
 24 entity clients (the users and apps) and 8 non-entity clients: the 6 seeded tokens, the admin token and the
