@@ -38,7 +38,9 @@ export async function sealHealthCheck(c: VaultClient, fs: Finding[]): Promise<vo
   if (b.healthy && sick.length === 0) {
     return void fs.push(mk(c.addr, 'seal_health', 'Seal health', 'ok', `${backends.map(name).join(', ') || 'seal'} healthy`, { healthy: true }));
   }
-  const detail = (sick.length ? sick : [b]).map((x) => `${name(x)} unhealthy${typeof x.unhealthy_since === 'string' ? ` since ${x.unhealthy_since}` : ''}`).join('; ');
+  // Vault 2.2.1 prints Go's time with its monotonic reading (" m=+18.770139305"): not a time, so dropped.
+  const since = (x: Body) => (typeof x.unhealthy_since === 'string' ? ` since ${x.unhealthy_since.replace(/\s+m=[+-][\d.]+$/, '')}` : '');
+  const detail = (sick.length ? sick : [b]).map((x) => `${name(x)} unhealthy${since(x)}`).join('; ');
   fs.push(mk(c.addr, 'seal_health', 'Seal health', 'fail', detail, { healthy: false },
     'check the seal service: for transit, the seal Vault and the seal token (lookup-self, renew-self, TTL)'));
 }

@@ -456,6 +456,9 @@ test('seal health: an unhealthy seal backend is a fail with the seal token hint;
   assert.equal(f.severity, 'fail');
   assert.match(f.detail, /transit unhealthy since 2026-12-18T09:00:00Z/);
   assert.match(f.hint!, /seal token/);
+  // Vault 2.2.1's own format (vault_balancing, seal Vault stopped, 2026-12-24).
+  ({ report } = await run([node({}, 200, sb({ healthy: false, backends: [{ name: 'transit', healthy: false, unhealthy_since: '2026-12-24 14:59:32.416427582 +0000 UTC m=+18.770139305' }] }))]));
+  assert.equal(find(report.findings, 'seal_health')!.detail, 'transit unhealthy since 2026-12-24 14:59:32.416427582 +0000 UTC');
   ({ report } = await run([node({}, 200, sb({ healthy: true, backends: [{ name: 'transit', healthy: true }] }))]));
   assert.equal(find(report.findings, 'seal_health')!.detail, 'transit healthy');
   // Vault 2.2.1, the active node of a DR secondary cluster (vault_balancing, 2026-12-24).

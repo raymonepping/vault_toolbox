@@ -9,7 +9,7 @@
 - `docs/customer.md`: what a customer runs and sends (least policy, the activity export for the current billing
   period, the bundle), run line by line against vault_disposable.
 - `doctor`: the `400` a DR secondary's active node gives for `sys/seal-backend-status` is an `info`, not a `warn`
-  (found on vault_balancing).
+  (found on vault_balancing). A seal backend's `unhealthy_since` drops Go's monotonic suffix (`m=+...`).
 - `check`: the head line is padded like the labels below it. README: `npm install` is only for `make verify` and the UI.
 - `check`: `this month` leads with the current month's row and puts the window Vault answered and its total in
   brackets; the 12-month line is `prior 12 mo` with its dates, so it no longer reads as smaller than one month.
