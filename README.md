@@ -35,6 +35,8 @@ vtbx check lab                                                # health, this mon
 - `reader` without `VAULT_TOKEN` prints the commands for whoever holds an admin token, and writes nothing.
 - No Node on the admin side: `VAULT_TOKEN=<admin token> scripts/mint-reader.sh --addr URL --ca FILE --out .secrets/lab-reader-token`
   mints the same token with the `vault` CLI only.
+- No Vault at hand? [vault_disposable](https://github.com/raymonepping/vault_disposable) is a one-node Vault
+  Enterprise with a seed script for synthetic clients: `docs/usage.md`, "Example: vault_disposable".
 - Saved targets live in `config/targets.json`, which is local only (git-ignored). `config/targets.example.json` shows the format.
 
 ## One instrument at a time
@@ -83,7 +85,7 @@ its token are CLI steps: run `vtbx add` and `vtbx reader`, then restart `make se
 
 ## Docs
 
-- `docs/usage.md`: every command and flag, the reader policy and token, `vtbx serve`, the test Vault.
+- `docs/usage.md`: every command and flag, the reader policy and token, `vtbx serve`, the test Vault, the vault_disposable example.
 - `docs/api.md`: the `vtbx serve` HTTP API.
 - `docs/design.md`: intent, decisions and the report contract.
 - `ui/DESIGN.md`: the UI design system.

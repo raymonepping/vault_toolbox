@@ -293,3 +293,36 @@ make e2e LICENSE_ENV=path/to/.env             # add, reader, login, check, scrip
 
 The dev root token is in `.secrets/test-vault-root`, the CA in `.build/test-vault/ca.pem`. `make e2e` keeps its
 targets file and reports under `.build/e2e/` and exits 0 only when every step prints `ok`.
+
+## Example: vault_disposable
+
+[vault_disposable](https://github.com/raymonepping/vault_disposable) is a one-node Vault Enterprise 2.2.2 on Raft
+with TLS (container `vdsp-vault_1` on `https://127.0.0.1:18880`), kept for this toolbox. Unlike the test Vault above
+it keeps its data between `make down` and `make up`, revokes its root token at bootstrap, and has a seed script that
+fills it with synthetic numbers.
+
+```sh
+cd ../vault_disposable
+make up                 # first run: TLS, init, unseal, admin token in .secrets/admin-token, root revoked
+make seed               # 3 namespaces, KV secrets, userpass users, AppRole apps, non-entity tokens
+make show               # prints the three commands below with this machine's paths
+```
+
+```sh
+vtbx add disposable --addr https://127.0.0.1:18880 --ca ../vault_disposable/.build/tls/ca.pem
+VAULT_TOKEN="$(cat ../vault_disposable/.secrets/admin-token)" vtbx reader disposable
+vtbx check disposable
+```
+
+With the default seed (5 users, 3 apps and 2 tokens in each of the root, `retail` and `logistics` namespaces) the
+run on 2026-12-24 printed:
+
+```text
+disposable   healthy: 1 cluster, 1 node, 0 fail, 0 warn
+this month   32 clients (Vault answered 2026-06-01 to 2026-12-31)
+last 12 mo   0 clients (no activity 2025-12-01 to 2026-11-30)
+```
+
+24 entity clients (the users and apps) and 8 non-entity clients: the 6 seeded tokens, the admin token and the
+reader token. Raise the numbers with `make seed ARGS="--users 20 --apps 5 --tokens 3"`; a rerun with the same
+numbers adds no clients, because the names are fixed. `make reset` gives a fresh, empty Vault.
