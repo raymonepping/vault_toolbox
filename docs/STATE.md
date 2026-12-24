@@ -125,6 +125,35 @@ Done:
 
 Still open: none (2026-12-24).
 
+Decisions and evidence after Bob's review of 69bcbae (2026-12-24):
+
+- `doctor.ts` is 275 lines. Kept as one file: the growth is the new checks (Vault's error text, the unreadable-health
+  node), it has no `any` left, and a split would move code without fixing a fault. Revisit if it passes about 350.
+- Live, not only against the fake Vault, on 2026-12-24 after the changes: `make e2e LICENSE_ENV=../vault_disposable/.env`
+  9 of 9 ok; `vtbx reader disposable` against vault_disposable after hand-editing `vault-toolbox-reader` printed
+  "(replaced a different policy of that name)", and a rerun with the policy unchanged printed nothing extra;
+  `doctor` with a fake token printed the new expiry hint.
+- The close-out commit 69bcbae holds 24 files. It is pushed to public `main`, so it stays as it is; later work goes
+  in one commit per topic.
+- key_rotation's reader token (minted 2026-12-18, 24 h) has expired, so `doctor` there shows two "token rejected"
+  fails with the `vtbx reader` hint. Re-minting needs a key_rotation admin token: `VAULT_TOKEN=... vtbx reader key_rotation`.
+
+UI build reviews (plan `docs/superpowers/plans/2026-12-18-vtbx-serve-ui.md`), copied from the build ledger because
+`.superpowers/sdd/` (git-ignored scratch) no longer holds it. Task 3's end tree was a placeholder in the ledger line;
+1a7d36d is where Task 4 starts:
+
+```text
+Task 1: complete (trees c74bea5..ce7e402, review clean after fix round 1; 119/119)
+Task 2: complete (trees ce7e402..4564d62, review clean after fix round 1; 142/142)
+Task 3: complete (trees 4564d62..1a7d36d, review clean; 155/155)
+Task 4: complete (trees 1a7d36d..e8e0565, review clean; 168/168)
+Task 5: complete (trees e8e0565..ce5cbfb, review clean after 1 fix round; ui-test 23/23, verify 171/171)
+Task 6: complete (trees ce5cbfb..b784ed5, review clean after 1 fix round; ui-test 41/41)
+Task 7: complete (trees b784ed5..4a26cc3, review clean after 2 small rounds; ui-test 63/63, verify green)
+Task 8: complete (trees 4a26cc3..2b77b39, review clean after 1 fix round; ui-test 71/71)
+Task 9: complete (trees 2b77b39..a26f66e, 2 Importants carried to final wave)
+```
+
 ## Final fix wave (2026-12-18)
 
 From the final review (Important 1 to 4, Minor 5 to 14) and the ponytail audit (1 to 15). Each test-first where there was behaviour.
