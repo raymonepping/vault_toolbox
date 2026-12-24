@@ -458,6 +458,11 @@ test('seal health: an unhealthy seal backend is a fail with the seal token hint;
   assert.match(f.hint!, /seal token/);
   ({ report } = await run([node({}, 200, sb({ healthy: true, backends: [{ name: 'transit', healthy: true }] }))]));
   assert.equal(find(report.findings, 'seal_health')!.detail, 'transit healthy');
+  // Vault 2.2.1, the active node of a DR secondary cluster (vault_balancing, 2026-12-24).
+  ({ report } = await run([node({}, 200, { '/v1/sys/seal-backend-status': () => ({ status: 400, body: { errors: ['path disabled in replication DR secondary mode'] } }) })]));
+  assert.equal(sev(report.findings, 'seal_health'), 'info');
+  ({ report } = await run([node({}, 200, { '/v1/sys/seal-backend-status': () => ({ status: 400, body: { errors: ['something else'] } }) })]));
+  assert.equal(sev(report.findings, 'seal_health'), 'warn');
 });
 
 test('the new checks stay quiet on an older Vault: a 404 is info, never a warn or fail', async () => {

@@ -19,8 +19,8 @@ Node 24+, TypeScript by type stripping, no runtime dependencies.
 ## Install
 
 ```sh
-npm install                          # dev tools only (typescript, @types/node)
-alias vtbx="node $PWD/src/cli.ts"    # the examples below write vtbx
+alias vtbx="node $PWD/src/cli.ts"    # the examples below write vtbx; nothing to install for the CLI
+npm install                          # only to run make verify or the UI: dev tools (typescript, @types/node)
 ```
 
 ## From zero to numbers
@@ -37,6 +37,7 @@ vtbx check lab                                                # health, this mon
   mints the same token with the `vault` CLI only.
 - No Vault at hand? [vault_disposable](https://github.com/raymonepping/vault_disposable) is a one-node Vault
   Enterprise with a seed script for synthetic clients: `docs/usage.md`, "Example: vault_disposable".
+- A customer sends the numbers: `docs/customer.md` is the page to give them.
 - Saved targets live in `config/targets.json`, which is local only (git-ignored). `config/targets.example.json` shows the format.
 
 ## One instrument at a time
@@ -63,7 +64,7 @@ make open         # macOS: copies the key, opens the login page
 ```
 
 Four screens: Health (doctor on a saved target), Clients (counts for a window, optional entitlement),
-Consumption (drop exports, run `count`, `diff` or `namespaces`; exports stay in memory) and Saved.
+Consumption (drop exports, and for `count` optionally the licence utilization bundle, run `count`, `diff` or `namespaces`; files stay in memory) and Saved.
 Every result downloads as JSON, Markdown or CSV; Save keeps a run under `reports/saved/<label>/`.
 Sign in with the key in `.secrets/serve-token` (created on first start, mode 600). Adding a Vault and minting
 its token are CLI steps: run `vtbx add` and `vtbx reader`, then restart `make serve`.

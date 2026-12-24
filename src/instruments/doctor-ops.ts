@@ -24,6 +24,10 @@ export function certFinding(addr: string, notAfter: string, now: Date): Finding 
 export async function sealHealthCheck(c: VaultClient, fs: Finding[]): Promise<void> {
   const r = await c.get('/v1/sys/seal-backend-status', { auth: false });
   if (r.status === 404) return void fs.push(absent(c.addr, 'seal_health', 'Seal health', 'seal backend status'));
+  // A DR secondary's active node refuses the path by design (measured on Vault 2.2.1); its standbys still answer.
+  if (r.status === 400 && /DR secondary/i.test(firstError(r))) {
+    return void fs.push(mk(c.addr, 'seal_health', 'Seal health', 'info', 'not served by the active node of a DR secondary', { status: 400 }));
+  }
   const g = guard(r, 'sys/seal-backend-status', c.addr, 'seal_health', 'Seal health');
   if (g) return void fs.push(g);
   const b = asBody(r.json);

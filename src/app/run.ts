@@ -5,6 +5,8 @@ import { parseFilter } from '../activity/filter.ts';
 import { InputError, normalizeActivity } from '../activity/normalize.ts';
 import type { Filter } from '../activity/filter.ts';
 import type { ActivityDoc } from '../activity/normalize.ts';
+import { parseUtilization } from '../activity/utilization.ts';
+import type { Licence } from '../activity/utilization.ts';
 import { loadConfig, UsageError } from '../config.ts';
 import { exitCode, makeReport } from '../contract.ts';
 import type { Report } from '../contract.ts';
@@ -60,6 +62,20 @@ export function readFilter(input: Input): Filter {
   return parseFilter(raw, name);
 }
 
+// The bundle file may hold JSON or the bare base64 bundle, so it is read as text first.
+export function readUtilization(input: Input): Licence {
+  if (typeof input !== 'string') return parseUtilization(input.raw, input.name);
+  let text: string;
+  try {
+    text = readFileSync(input, 'utf8');
+  } catch (e) {
+    throw new InputError(`${input}: cannot read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+  }
+  let raw: unknown = text;
+  try { raw = JSON.parse(text); } catch { /* not JSON: base64 text, checked by the parser */ }
+  return parseUtilization(raw, input);
+}
+
 const nameOf = (i: Input): string => (typeof i === 'string' ? i : i.name);
 
 const need = (cmd: string, name: string, v: Input | undefined): Input => {
@@ -84,13 +100,14 @@ export async function runDoctorCommand(o: { env: NodeJS.ProcessEnv; addr?: strin
   return finish('doctor', tokenFileNote(report, cfg, o.env, o.now, o.tokenPath), {}, 'en', 10);
 }
 
-export interface CountOpts { file?: Input; filter?: Input; entitlement?: number; top: number; csvLocale: Locale; now: Date }
+export interface CountOpts { file?: Input; filter?: Input; entitlement?: number; utilization?: Input; top: number; csvLocale: Locale; now: Date }
 
 export async function runConsumptionCount(o: CountOpts): Promise<CommandResult> {
   const file = need('consumption count', 'file', o.file);
   const doc = readDoc(file);
   const filter = o.filter ? readFilter(o.filter) : undefined;
-  const report = countClients(doc, { filter, entitlement: o.entitlement, top: o.top, now: o.now, source: nameOf(file) });
+  const licence = o.utilization ? readUtilization(o.utilization) : undefined;
+  const report = countClients(doc, { filter, entitlement: o.entitlement, licence, top: o.top, now: o.now, source: nameOf(file) });
   const d = report.data as Rows;
   return finish('consumption-count', report, { namespaces: d.namespaces!, mounts: d.mounts!, months: d.months! }, o.csvLocale, o.top);
 }

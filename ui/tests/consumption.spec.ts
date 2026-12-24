@@ -45,6 +45,21 @@ test('entitlement adds its finding', async ({ page }) => {
   await expect(page.locator('[data-finding="consumption.entitlement"]')).toContainText('over')
 })
 
+test('a licence utilization bundle adds the licence figure next to the export', async ({ page }) => {
+  await open(page, 'Count')
+  await page.getByLabel('Activity export', { exact: true }).setInputFiles(F('activity-2026.json'))
+  await page.getByLabel('Licence utilization bundle', { exact: true }).setInputFiles(F('utilization-2026.json'))
+  await run(page).click()
+  await expect(page.locator('[data-finding="consumption.licence_current_month"]')).toContainText('2026-03 row: 44')
+  await expect(page.locator('[data-finding="consumption.licence_previous_month"]')).toContainText('43 clients')
+  await expect(page.getByText('cust-fictional')).toHaveCount(0)
+})
+
+test('the licence bundle is offered only on Count', async ({ page }) => {
+  await open(page, 'Diff')
+  await expect(page.getByLabel('Licence utilization bundle', { exact: true })).toHaveCount(0)
+})
+
 test('diff renders old to new with the change and the periods', async ({ page }) => {
   await open(page, 'Diff')
   await page.getByLabel('Old export', { exact: true }).setInputFiles(F('activity-2025.json'))

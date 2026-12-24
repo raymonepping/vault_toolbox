@@ -2,6 +2,7 @@ import { makeReport, plural } from '../contract.ts';
 import type { Finding, Report } from '../contract.ts';
 import type { ActivityDoc, Counts } from '../activity/normalize.ts';
 import type { Filter } from '../activity/filter.ts';
+import type { Licence, LicenceMonth } from '../activity/utilization.ts';
 
 export type Row = { namespace: string; non_production: boolean } & Counts;
 export type MountRow = { namespace: string; mount_path: string; mount_type: string } & Counts;
@@ -30,7 +31,7 @@ const numericStrings = (docs: ActivityDoc[]): Finding[] => {
 export function countClients(
   doc: ActivityDoc,
   // top limits the human and Markdown views only; data is never truncated.
-  opts: { filter?: Filter; entitlement?: number; top: number; now?: Date; source?: string },
+  opts: { filter?: Filter; entitlement?: number; licence?: Licence; top: number; now?: Date; source?: string },
 ): Report {
   const f = opts.filter;
   const kept = doc.by_namespace.filter((n) => !f?.exclude.some((re) => re.test(n.namespace)));
@@ -106,6 +107,23 @@ export function countClients(
       evidence: { limit: opts.entitlement, value, status, by },
     });
   }
+  // The licence bundle counts per calendar month; the export's month rows are the same months, counted by the same Vault.
+  const licence = opts.licence ? licenceRows(opts.licence, months) : undefined;
+  const snapAt = licence ? `${licence.snapshot_at.slice(0, 16).replace('T', ' ')} UTC` : '';
+  for (const l of licence?.months ?? []) {
+    const label = l.which === 'current_month' ? 'this month so far' : 'last month, complete';
+    findings.push({
+      id: `consumption.licence_${l.which}`, subject: 'report',
+      severity: l.export === null ? 'info' : l.status === 'match' ? 'ok' : 'warn',
+      title: l.export === null ? 'Licence month not in the export' : l.status === 'match' ? 'Licence figure matches the export' : 'Licence figure differs from the export',
+      detail: l.export === null
+        ? `Licence figure for ${l.month} (${label}): ${plural(l.licence, 'client')}; the export has no ${l.month} row.`
+        : `Licence figure for ${l.month} (${label}): ${plural(l.licence, 'client')}; the export's ${l.month} row: ${l.export}${l.status === 'match' ? '' : ` (${l.delta > 0 ? '+' : ''}${l.delta}; the bundle's snapshot is from ${snapAt})`}.`,
+      evidence: { month: l.month, licence: l.licence, export: l.export, delta: l.delta, snapshot_at: licence!.snapshot_at },
+      // Vault takes a snapshot at most once a day (and one at first start), so a bundle can predate the activity it is compared with.
+      ...(l.status === 'differs' ? { hint: 'compare a bundle and an export taken after the same activity: Vault snapshots at most once a day, and this month is an estimate until it closes' } : {}),
+    });
+  }
 
   const data = {
     period: { start: doc.start_time, end: doc.end_time },
@@ -113,8 +131,25 @@ export function countClients(
     totals: { reported, summed_namespaces: filtered, summed_mounts: sum(mounts) },
     namespaces, mounts, reconciliation, months,
     ...(entitlement ? { entitlement } : {}),
+    ...(licence ? { licence } : {}),
   };
   return makeReport('consumption.count', { source: opts.source ?? `${doc.start_time}..${doc.end_time}` }, findings, data, opts.now);
+}
+
+type LicenceRow = { which: 'current_month' | 'previous_month'; month: string; licence: number; export: number | null; delta: number; status: 'match' | 'differs' | 'missing' };
+
+function licenceRows(l: Licence, months: ActivityDoc['months']) {
+  const row = (which: LicenceRow['which'], m: LicenceMonth): LicenceRow => {
+    const e = months.find((x) => x.timestamp.slice(0, 7) === m.month);
+    const exp = e ? e.clients : null;
+    const delta = exp === null ? 0 : m.clients - exp;
+    return { which, month: m.month, licence: m.clients, export: exp, delta, status: exp === null ? 'missing' : delta === 0 ? 'match' : 'differs' };
+  };
+  return {
+    snapshot_at: l.snapshot_at, product_version: l.product_version, snapshots: l.snapshots,
+    current_month: l.current_month, previous_month: l.previous_month,
+    months: [row('previous_month', l.previous_month), row('current_month', l.current_month)],
+  };
 }
 
 export function diffClients(

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `consumption count --utilization F` (API: `utilization`) puts the licence utilization bundle's client figures
+  (this month's estimate, last month complete) next to the export's month rows, as `consumption.licence_*` findings
+  and a "Licence figure" section in the Markdown. Licence and customer ids are not read into the report. The UI's
+  Consumption, Count takes the bundle as an optional file.
+- `docs/customer.md`: what a customer runs and sends (least policy, the activity export for the current billing
+  period, the bundle), run line by line against vault_disposable.
+- `doctor`: the `400` a DR secondary's active node gives for `sys/seal-backend-status` is an `info`, not a `warn`
+  (found on vault_balancing).
+- `check`: the head line is padded like the labels below it. README: `npm install` is only for `make verify` and the UI.
 - `check`: `this month` leads with the current month's row and puts the window Vault answered and its total in
   brackets; the 12-month line is `prior 12 mo` with its dates, so it no longer reads as smaller than one month.
 - `check`: a rejected token (403/412) is a `warn` with the `vtbx reader` hint, the clients steps are skipped and the

@@ -92,7 +92,8 @@ export async function runCheck(o: { target: Target; root: string; env: NodeJS.Pr
   };
 
   // 1. doctor on every address.
-  let head = `${t.id}   `;
+  // Padded like the labels below it ('this month  ', 'reports     '), so the answers line up.
+  let head = `${t.id.padEnd(12)} `;
   const d = await step(() => runDoctorCommand({ env, now }));
   if (typeof d === 'string') {
     head += `doctor skipped: ${d}`;

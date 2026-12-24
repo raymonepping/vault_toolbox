@@ -131,6 +131,8 @@ test('check: a rejected token is one warn and one hint line, clients skipped, ex
     assert.equal(f.detail, 'token rejected (expired or revoked?): authenticated checks skipped');
     assert.equal(f.hint, 'run: vtbx reader t1');
     assert.ok(r.summary[0]!.includes('healthy: 1 cluster, 1 node, 0 fail, 1 warn'), r.summary[0]);
+    assert.equal(r.summary[0]!.indexOf('healthy'), 'reports      '.length, 'the head answer starts in the same column as the labelled lines');
+    assert.ok(r.summary.some((l) => l.startsWith('reports      ')));
     assert.equal(r.summary.filter((l) => l.includes('skipped, token rejected')).length, 2);
     assert.ok(r.summary.includes('token rejected (expired or revoked?): run vtbx reader t1'));
     assert.equal(r.summary.filter((l) => l.includes('vtbx reader')).length, 1);

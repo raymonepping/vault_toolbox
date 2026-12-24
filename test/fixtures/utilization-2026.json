@@ -1,0 +1,72 @@
+{
+  "version": 3,
+  "id": "bundle-fictional",
+  "mode": "manual",
+  "timestamp": "2026-03-15T12:00:00Z",
+  "snapshot_records": [
+    {
+      "snapshot_version": 1,
+      "data": "c3ludGhldGlj",
+      "decoded_snapshot": {
+        "id": "snap-fictional",
+        "timestamp": "2026-03-15T12:00:00Z",
+        "schema_version": "1",
+        "product": "vault",
+        "product_version": "2.2.2+ent",
+        "license_id": "lic-fictional",
+        "metadata": {},
+        "process_id": "p",
+        "snapshot_version": 1,
+        "gauges": {
+          "clientcount.current_month_estimate.type.entity": {
+            "key": "clientcount.current_month_estimate.type.entity",
+            "value": 30,
+            "mode": "write"
+          },
+          "clientcount.current_month_estimate.type.nonentity": {
+            "key": "clientcount.current_month_estimate.type.nonentity",
+            "value": 14,
+            "mode": "write"
+          },
+          "clientcount.current_month_estimate.type.acme_client": {
+            "key": "clientcount.current_month_estimate.type.acme_client",
+            "value": 0,
+            "mode": "write"
+          },
+          "clientcount.current_month_estimate.type.secret_sync": {
+            "key": "clientcount.current_month_estimate.type.secret_sync",
+            "value": 0,
+            "mode": "write"
+          },
+          "clientcount.previous_month_complete.type.entity": {
+            "key": "clientcount.previous_month_complete.type.entity",
+            "value": 29,
+            "mode": "write"
+          },
+          "clientcount.previous_month_complete.type.nonentity": {
+            "key": "clientcount.previous_month_complete.type.nonentity",
+            "value": 14,
+            "mode": "write"
+          },
+          "clientcount.previous_month_complete.type.acme_client": {
+            "key": "clientcount.previous_month_complete.type.acme_client",
+            "value": 0,
+            "mode": "write"
+          },
+          "clientcount.previous_month_complete.type.secret_sync": {
+            "key": "clientcount.previous_month_complete.type.secret_sync",
+            "value": 0,
+            "mode": "write"
+          }
+        }
+      },
+      "license": {
+        "id": "lic-fictional",
+        "issuer": "fictional",
+        "customer": "cust-fictional"
+      },
+      "checksum": 1,
+      "signature": "sig"
+    }
+  ]
+}

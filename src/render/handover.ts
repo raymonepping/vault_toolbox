@@ -43,6 +43,14 @@ function count(report: Report, top: number): string[] {
   if (filter?.exclude.length) intro.push(`Leaving out namespaces that match ${filter.exclude.map(code).join(', ')} leaves ${n(kept.clients, 'client')}: ${kinds(kept)}.`);
   const e = d.entitlement as Row | undefined;
   if (e) intro.push(`Against an entitlement of ${n(e.limit, 'client')}, that is ${e.status === 'exact' ? 'exactly at it' : `${e.by} ${e.status === 'under' ? 'under' : 'over'} it`}.`);
+  const lic = d.licence as Row | undefined;
+  const lm = list(lic?.months);
+  if (lic) {
+    const off = lm.filter((m) => m.status === 'differs');
+    intro.push(off.length
+      ? `The licence utilization bundle differs from the export for ${off.map((m) => m.month).join(' and ')}.`
+      : `The licence utilization bundle agrees with the export for every month both cover.`);
+  }
   const ns = list(d.namespaces), mounts = list(d.mounts), months = list(d.months), rec = list(d.reconciliation);
   const nonProd = filter?.non_production.length ? [['non_production', 'Non-production', yes] as [string, string, (v: unknown) => string]] : [];
   return [
@@ -52,12 +60,15 @@ function count(report: Report, top: number): string[] {
     '## Mounts', 'The auth method or secrets engine each client used.\n\n' + topOf(mounts, top, 'mounts')
       + table([['namespace', 'Namespace'], ['mount_path', 'Mount'], ['mount_type', 'Type'], ...COUNTS], mounts.slice(0, top)),
     '## Months', months.length ? table([['timestamp', 'Month', (v) => String(v).slice(0, 7)], ['clients', 'Clients'], ['new_clients', 'New clients']], months) : 'Vault gave no month rows for this period.',
+    ...(lic ? ['## Licence figure', `The client counts in the licence utilization bundle (snapshot ${String(lic.snapshot_at).slice(0, 16).replace('T', ' ')} UTC${lic.product_version ? `, Vault ${lic.product_version}` : ''}), next to the export's month rows. The current month is Vault's estimate until the month closes.\n\n`
+      + table([['month', 'Month'], ['which', 'Bundle figure', (v) => (v === 'current_month' ? 'this month so far' : 'last month, complete')], ['licence', 'Licence clients'], ['export', 'Export clients', (v) => (v === null ? 'no row' : String(v))], ['status', 'Status']], lm)] : []),
     '## Reconciliation', rec.length
       ? 'Namespaces whose mounts do not add up to the namespace total. Vault counts both; this report does not pick one.\n\n'
         + table([['namespace', 'Namespace'], ['namespace_clients', 'Namespace clients'], ['mounts_clients_sum', 'Mounts sum'], ['delta', 'Delta'], ['mounts', 'Mounts']], rec)
       : 'Every namespace total equals the sum of its mounts.',
     '## How this was counted', footer(report, [
       `- Source: the activity export ${file(report.target.source)}, as Vault wrote it.`,
+      ...(lic ? ['- The licence figures come from the utilization bundle; its licence and customer ids were not read into this report.'] : []),
       '- A client is counted once in the period. Entity clients are Vault identities (people and applications that sign in); non-entity clients are tokens without an identity, counted once per namespace and set of policies.',
       ...(filter?.non_production.length ? [`- Non-production: namespaces that match ${filter.non_production.map(code).join(', ')}.`] : []),
     ]),

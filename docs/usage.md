@@ -67,7 +67,8 @@ The checks for what breaks running clusters:
 | `autopilot` | each cluster, `sys/storage/raft/autopilot/state` | `read` | autopilot unhealthy (names the servers) | failure tolerance 0 with more than one voter |
 | `audit` | each cluster, `sys/audit` | `read`, `sudo` | | no audit device enabled |
 
-A 404 on any of them (an older Vault, or Community without the feature) is an `info`. A 403 is a `warn` whose hint
+A 404 on any of them (an older Vault, or Community without the feature) is an `info`, and so is the `400` the
+active node of a DR secondary gives for `sys/seal-backend-status` (its standbys still answer). A 403 is a `warn` whose hint
 says to rerun `vtbx reader`, which writes the current policy. Two limits: a transit seal's token TTL lives on the seal
 Vault, so doctor sees the seal only once it is unhealthy; and Vault has no read-only call that says whether an audit
 device is still writing, so `audit` lists the devices and nothing more.
@@ -98,11 +99,12 @@ itself adds 1 to the count.
 
 ```sh
 node src/cli.ts consumption count --file activity.json --entitlement 1000
+node src/cli.ts consumption count --file activity.json --utilization utilization.json --entitlement 1000
 node src/cli.ts consumption diff --old a.json --new b.json
 node src/cli.ts consumption namespaces --file activity.json --suggest-threshold 1
 ```
 
-- `count --file F [--filter F] [--entitlement N] [--top N] [--out DIR] [--csv-locale en|eu] [--json]`
+- `count --file F [--filter F] [--entitlement N] [--utilization F] [--top N] [--out DIR] [--csv-locale en|eu] [--json]`
 - `diff --old F --new F [--filter F] [--top N] [--out DIR] [--csv-locale en|eu] [--json]`
 - `namespaces --file F [--filter F] [--suggest-threshold PCT] [--out DIR] [--json]`
 
@@ -110,6 +112,16 @@ The Markdown files of `consumption` (`--out`) are written to hand back to whoeve
 sentences first (the period, the total by kind, the entitlement when given), then the points to check, the tables
 (months as `YYYY-MM`) and how it was counted. They name the export by its file name only, never its folder. The JSON
 keeps every finding; the CSV files keep every row.
+
+`--utilization F` reads the licence utilization bundle (`vault operator utilization -output=F`; the
+`sys/utilization` API answer and the bare base64 bundle work too) and puts its client figures next to the export's
+month rows: this month's estimate and last month's complete count, from the newest snapshot in the bundle. Each month
+is a finding, `consumption.licence_current_month` and `consumption.licence_previous_month`: `ok` when the numbers are
+equal, `warn` when they differ (the detail says from when the snapshot is), `info` when the export has no row for
+that month. The Markdown gains a "Licence figure" section. The bundle's licence and customer ids are never read
+into the report. Vault snapshots at most once a day and once at first start, so a bundle can predate the activity
+in an export taken later the same day: that shows as a `warn` for this month, which is the point of the check.
+`docs/customer.md` is the page to send a customer: the least policy, both commands, what each file holds.
 
 A bad filter regex or a file that is not JSON exits 2 and writes nothing. The error names the file, never its content.
 A count given as a numeric string (`"12"`) counts as its number, with a `warn` `consumption.numeric_strings` saying

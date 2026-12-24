@@ -15,7 +15,7 @@ const MODES: Array<{ id: Mode, label: string, hint: string }> = [
 ]
 const mode = ref<Mode>('count')
 // Shallow: a parsed export can be 32 MiB (the per-file limit) and must not be walked into Vue proxies.
-const files = shallowReactive<{ exp: Picked | null, old: Picked | null, neu: Picked | null, filter: Picked | null }>({ exp: null, old: null, neu: null, filter: null })
+const files = shallowReactive<{ exp: Picked | null, old: Picked | null, neu: Picked | null, filter: Picked | null, util: Picked | null }>({ exp: null, old: null, neu: null, filter: null, util: null })
 const entitlement = ref('')
 const threshold = ref('1')
 
@@ -31,8 +31,8 @@ const inputError = computed(() => {
   const f = failure.value
   if (!f) return ''
   if (f.message === 'HTTP 413' || f.message.startsWith('request body over')) return 'The upload is too large. Uploads are limited to 32 MiB per file.'
-  const big = f.message.match(/^(export|old|new|filter) (is larger than .*)$/)
-  if (big) return `${{ export: files.exp, old: files.old, new: files.neu, filter: files.filter }[big[1]!]?.name ?? big[1]} ${big[2]}`
+  const big = f.message.match(/^(export|old|new|filter|utilization) (is larger than .*)$/)
+  if (big) return `${{ export: files.exp, old: files.old, new: files.neu, filter: files.filter, utilization: files.util }[big[1]!]?.name ?? big[1]} ${big[2]}`
   if (f.kind === 'network' || f.kind === 'internal' || f.kind === 'unauthorized') return ''
   return files.filter ? f.message.replace(/^filter:/, `${files.filter.name}:`) : f.message
 })
@@ -40,7 +40,7 @@ const inputError = computed(() => {
 function reset() { state.value = 'empty'; result.value = null; failure.value = null }
 watch(mode, reset)
 // A result describes the files it ran on: any change to them drops it.
-watch(() => [files.exp, files.old, files.neu, files.filter], reset)
+watch(() => [files.exp, files.old, files.neu, files.filter, files.util], reset)
 
 async function run() {
   if (!ready.value || state.value === 'running') return
@@ -55,7 +55,7 @@ async function run() {
   const body: Record<string, unknown> = m === 'diff'
     ? { old: files.old!.data, old_name: files.old!.name, new: files.neu!.data, new_name: files.neu!.name, ...flt }
     : m === 'count'
-      ? { export: files.exp!.data, export_name: files.exp!.name, ...flt, ...(ent ? { entitlement: Number(ent) } : {}) }
+      ? { export: files.exp!.data, export_name: files.exp!.name, ...flt, ...(ent ? { entitlement: Number(ent) } : {}), ...(files.util ? { utilization: files.util.data, utilization_name: files.util.name } : {}) }
       : { export: files.exp!.data, export_name: files.exp!.name, ...flt, ...(thr ? { suggest_threshold_pct: Number(thr) } : {}) }
   try {
     result.value = await useApi().run(`consumption/${m}` as RunKind, body)
@@ -107,6 +107,7 @@ const hint = computed(() => MODES.find((m) => m.id === mode.value)!.hint)
         </template>
         <DropZone v-else v-model="files.exp" label="Activity export" hint="Drop a Vault activity export, or choose a file" :disabled="state === 'running'" />
         <DropZone v-model="files.filter" label="Filter file" optional hint="Drop a filter with exclude_namespaces, or choose a file" :disabled="state === 'running'" />
+        <DropZone v-if="mode === 'count'" v-model="files.util" label="Licence utilization bundle" optional hint="Drop a licence utilization bundle, or choose a file" :disabled="state === 'running'" />
       </div>
       <p v-if="inputError" class="inputs__error" role="alert" data-testid="input-error">{{ inputError }}</p>
 

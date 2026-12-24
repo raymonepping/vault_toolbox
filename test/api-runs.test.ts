@@ -179,6 +179,17 @@ describe('run routes', () => {
     assert.equal((await post('/api/run/consumption/count', { export: ACT, entitlement: 'x' })).status, 400);
   });
 
+  test('count takes a utilization bundle; one that is not a bundle is 400 input naming it', async () => {
+    const snap = { decoded_snapshot: { timestamp: '2026-12-10T00:00:00Z', gauges: { 'clientcount.current_month_estimate.type.entity': { value: 2 }, 'clientcount.previous_month_complete.type.entity': { value: 1 } } } };
+    const ok = await post('/api/run/consumption/count', { export: ACT, utilization: { snapshot_records: [snap] }, utilization_name: 'bundle.json' });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.json.report.findings.some((f: any) => f.id === 'consumption.licence_current_month'));
+    const bad = await post('/api/run/consumption/count', { export: ACT, utilization: { nope: 1 }, utilization_name: 'bundle.json' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error.kind, 'input');
+    assert.match(bad.json.error.message, /^bundle\.json: /);
+  });
+
   test('a single 70 MB body is 413', async () => {
     const r = await call(srv.url, 'POST', '/api/run/consumption/count', { body: JSON.stringify({ export: 'x'.repeat(70 * 1000 * 1000) }) });
     assert.equal(r.status, 413);

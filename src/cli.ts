@@ -15,7 +15,7 @@ import { UsageError } from './config.ts';
 import { writeFiles } from './io/write.ts';
 import { renderHuman } from './render/human.ts';
 
-const CONSUMPTION_USAGE = `usage: vtbx consumption count --file F [--filter F] [--entitlement N] [--top N] [--out DIR] [--csv-locale en|eu] [--json]
+const CONSUMPTION_USAGE = `usage: vtbx consumption count --file F [--filter F] [--entitlement N] [--utilization F] [--top N] [--out DIR] [--csv-locale en|eu] [--json]
        vtbx consumption diff --old F --new F [--filter F] [--top N] [--out DIR] [--csv-locale en|eu] [--json]
        vtbx consumption namespaces --file F [--filter F] [--suggest-threshold PCT] [--out DIR] [--json]
 An output write failure exits 2.
@@ -28,7 +28,7 @@ const USAGE = `usage: vtbx <doctor|clients|consumption|serve|add|reader|check|ta
        vtbx targets [--targets FILE]
        vtbx doctor|clients --target ID [--targets FILE]
        vtbx clients [--start ISO] [--end ISO] [--filter F] [--entitlement N] [--top N] [--out DIR] [--csv-locale en|eu]
-       vtbx consumption count --file F [--filter F] [--entitlement N] [--top N] [--out DIR] [--csv-locale en|eu]
+       vtbx consumption count --file F [--filter F] [--entitlement N] [--utilization F] [--top N] [--out DIR] [--csv-locale en|eu]
        vtbx consumption diff --old F --new F [--filter F] [--top N] [--out DIR] [--csv-locale en|eu]
        vtbx consumption namespaces --file F [--suggest-threshold PCT] [--out DIR]
        vtbx serve [--port 18860] [--targets config/targets.json] [--dev-ui-port 18861]
@@ -51,7 +51,7 @@ const FLAGS: Record<string, string[]> = {
   check: ['out', 'targets'],
   targets: ['targets'],
   clients: [...COMMON, ...VAULT, 'target', 'targets', 'start', 'end', 'filter', 'entitlement', 'top', 'csv-locale'],
-  'consumption count': [...COMMON, 'file', 'filter', 'entitlement', 'top', 'csv-locale'],
+  'consumption count': [...COMMON, 'file', 'filter', 'entitlement', 'utilization', 'top', 'csv-locale'],
   'consumption diff': [...COMMON, 'old', 'new', 'filter', 'top', 'csv-locale'],
   'consumption namespaces': [...COMMON, 'file', 'filter', 'suggest-threshold'],
   serve: ['port', 'targets', 'dev-ui-port'],
@@ -69,6 +69,7 @@ const OPTIONS = {
   old: { type: 'string' },
   new: { type: 'string' },
   entitlement: { type: 'string' },
+  utilization: { type: 'string' },
   top: { type: 'string' },
   'suggest-threshold': { type: 'string' },
   'csv-locale': { type: 'string' },
@@ -103,7 +104,7 @@ async function consumption(sub: string | undefined, v: Values, io: Io, now: Date
   let res: CommandResult;
   if (sub === 'count') {
     const entitlement = posInt('entitlement', v.entitlement);
-    res = await runConsumptionCount({ file: v.file, filter: v.filter, entitlement, top, csvLocale, now });
+    res = await runConsumptionCount({ file: v.file, filter: v.filter, entitlement, utilization: v.utilization, top, csvLocale, now });
   } else if (sub === 'diff') {
     res = await runConsumptionDiff({ old: v.old, new: v.new, filter: v.filter, top, csvLocale, now });
   } else if (sub === 'namespaces') {

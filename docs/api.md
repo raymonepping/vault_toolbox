@@ -12,7 +12,7 @@ Base `http://127.0.0.1:18860/api`, loopback only. JSON in and out. Every respons
 | `GET /api/targets` | | `{ targets: [{ id, label, addrs, token, token_file_open? }] }`, `token` is `present` or `missing`; `token_file_open: true` when group or others can read the token file (stat only). Read once at start; a missing targets file gives `[]` |
 | `POST /api/run/doctor` | `{ target }` | run result |
 | `POST /api/run/clients` | `{ target, addr?, start?, end?, filter?, entitlement? }` | run result |
-| `POST /api/run/consumption/count` | `{ export, export_name?, filter?, entitlement? }` | run result |
+| `POST /api/run/consumption/count` | `{ export, export_name?, filter?, entitlement?, utilization?, utilization_name? }` | run result |
 | `POST /api/run/consumption/diff` | `{ old, new, old_name?, new_name?, filter? }` | run result |
 | `POST /api/run/consumption/namespaces` | `{ export, export_name?, suggest_threshold_pct?, filter? }` | run result |
 | `GET /api/runs/<run_id>/files/<name>` | | one rendered file as a download |

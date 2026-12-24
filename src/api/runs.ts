@@ -98,7 +98,7 @@ export function register(r: Router, cache: RunCache): void {
   });
   r.route('POST', '/api/run/consumption/count', async ({ body, ctx }) => {
     const b = obj(body);
-    return done(await runConsumptionCount({ ...base, file: exp(b, 'export', 'export_name'), filter: filter(b), entitlement: num(b, 'entitlement', 1), now: ctx.now() }));
+    return done(await runConsumptionCount({ ...base, file: exp(b, 'export', 'export_name'), filter: filter(b), entitlement: num(b, 'entitlement', 1), utilization: b.utilization === undefined ? undefined : exp(b, 'utilization', 'utilization_name'), now: ctx.now() }));
   });
   r.route('POST', '/api/run/consumption/diff', async ({ body, ctx }) => {
     const b = obj(body);
