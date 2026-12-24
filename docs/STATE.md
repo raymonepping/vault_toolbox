@@ -165,9 +165,9 @@ target `key_rotation` from `config/targets.json` with the 24 h reader token.
 
 ## Onboarding (0.4.0)
 
-Status: built. `vtbx add`, `targets`, `reader`, `check`, `scripts/mint-reader.sh`, and the throwaway Vault (`make test-vault-up`, `make e2e`). `make e2e` ran green on 2026-12-24 (`LICENSE_ENV=../vault_sync/.env`; vault_toolbox's own `.env` is empty). The output holds no token:
+Status: built and pushed (22480f3, docs 84d65e9, 2026-12-24); task reviews and the final whole-branch review clean. `make verify` 263/263, `make ui-test` 94/94. `vtbx add`, `targets`, `reader`, `check`, `scripts/mint-reader.sh`, and the throwaway Vault (`make test-vault-up`, `make e2e`). `config/targets.json` is now local only; `config/targets.example.json` is tracked. `make e2e` ran green on 2026-12-24 (`LICENSE_ENV=../vault_sync/.env`; vault_toolbox's own `.env` is empty). The output holds no token:
 
-```
+```text
 ok up
 ok add
 ok reader

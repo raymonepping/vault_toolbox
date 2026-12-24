@@ -31,7 +31,7 @@ Approved 2026-12-18.
 
 ## Non-goals (now)
 
-- The UI. Word export. Unseal or any other write to Vault.
+- Word export. Unseal or any write to Vault beyond `vtbx reader`'s three (see "Changes since approval").
 - Server configuration checks Vault does not expose to a reader token (for
   example `user_lockout`).
 
@@ -46,7 +46,7 @@ Approved 2026-12-18.
 - Node 24 or newer, TypeScript run by Node's type stripping (no build step):
   no enums, no namespaces, `import type`, `.ts` extensions in imports.
 - No runtime dependencies. Dev dependency: `typescript` (typecheck only).
-- Least privilege: `policy/vault-toolbox-reader.hcl`; the user mints the token.
+- Least privilege: `policy/vault-toolbox-reader.hcl`; an admin mints the token (`vtbx reader` or by hand).
 - Lab conventions: prefix `vtbx-`, `make` targets, `.secrets/` and `.env` never
   committed, commit only with `commit_gh` when asked, no em dashes.
 
@@ -73,7 +73,7 @@ Approved 2026-12-18.
 
 ## Report contract
 
-One JSON `Report` (`src/contract.ts`); the CLI and a later API return the same thing.
+One JSON `Report` (`src/contract.ts`); the CLI and the `vtbx serve` API return the same thing.
 
 - `kind` names the shape of `data`: `doctor`, `clients`, `consumption.count`, `consumption.diff`,
   `consumption.namespaces`. `instrument` is its first part. Renderers and clients switch on `kind`.
@@ -90,3 +90,12 @@ One JSON `Report` (`src/contract.ts`); the CLI and a later API return the same t
 key_rotation (Vault Enterprise 2.0.4, vault-1 on https://localhost:18701,
 vault-s Community on https://localhost:18700, CA `../key_rotation/vault-tls/ca-chain.pem`).
 Unit tests use synthetic, fictional fixtures and fake Vault servers.
+
+## Changes since approval
+
+- 0.2.0: `vtbx serve`, a read-only local API, and the UI on top (`docs/api.md`, `ui/DESIGN.md`).
+- 0.3.0: serve sign-in with a key file and a session header, never a cookie.
+- 0.4.0: onboarding. `add` saves a target, `reader` mints its token, `check` runs everything once
+  (`docs/superpowers/specs/2026-12-24-vtbx-onboard-design.md`). `reader` is the one command that writes to Vault,
+  and only the policy `vault-toolbox-reader`, the token role of that name and one mint through it. It is a separate
+  `VaultWriter` type, so the instruments stay read-only by type.

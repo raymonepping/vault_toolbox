@@ -1,12 +1,15 @@
 # Changelog
 
-## 0.4.0 - unreleased
+## 0.4.0 - 2026-12-24
 
 - `vtbx add ID --addr URL ...` saves a target after checking `sys/health`; `vtbx targets` lists them; `doctor` and
-  `clients` take `--target ID`. Targets gain an optional `primary` address. `config/targets.json` is shared with `serve`.
+  `clients` take `--target ID`. Targets gain an optional `primary` address. `config/targets.json` is shared with `serve` and is now local only
+  (git-ignored, a missing file is no targets); `config/targets.example.json` shows the format.
 - `vtbx reader ID` writes the reader policy and role and mints a token into the target's token file (mode 600). `vtbx check ID`
   runs doctor and clients and writes `reports/<id>/`. `scripts/mint-reader.sh` mints the same token with the `vault` CLI only.
   `make test-vault-up` and `make e2e` run a disposable Vault Enterprise (`vtbx-vault`) and prove add, reader and check.
+- `check` exits 2 before deleting old reports when the target's config is broken (CA gone, token file unreadable), and
+  deletes only the exact files it writes. `reader` checks that the token folder is writable before its first write.
 
 ## 0.3.0 - 2026-12-19
 

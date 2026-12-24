@@ -1,6 +1,24 @@
 # Usage
 
-`vtbx` is read-only. Run it as `node src/cli.ts <command>` or `make <command> ARGS="..."`.
+Run `vtbx` as `node src/cli.ts <command>` (or `alias vtbx="node $PWD/src/cli.ts"`), or `make <command> ARGS="..."`.
+Examples write `vtbx`. Every command reads only, except `vtbx reader` (three writes, listed under `reader`)
+and the report files that `--out`, `check` and Save write locally.
+
+## Commands
+
+| Command | What it does | Token |
+| --- | --- | --- |
+| `add ID --addr URL...` | Health-probes a Vault and saves it as a target | none |
+| `targets` | Lists saved targets and whether each has a token file | none |
+| `reader ID` | Mints the read-only token into the target's token file | admin, `$VAULT_TOKEN` |
+| `check ID` | `doctor` plus client counts for this month and 12 months, reports in `reports/ID/` | reader |
+| `doctor` | Health per node and per cluster | reader, optional |
+| `clients` | Client counts for a window, optional entitlement | reader |
+| `consumption count\|diff\|namespaces` | Analyses activity exports, no Vault needed | none |
+| `serve` | Local API and UI on `127.0.0.1:18860` | sign-in key |
+
+Typical first run: `add`, `reader`, `check` (section "Add a Vault"). After that, `check ID` again whenever you want
+fresh numbers, and `reader ID` again when the token expires (24h by default, at most 768h).
 
 ## Configuration
 
@@ -86,7 +104,7 @@ namespace such as `deleted_audit/` keeps its own prefix.
 
 Save a Vault once, then run the instruments against it by id.
 
-```
+```sh
 vtbx add lab --addr https://127.0.0.1:8200 --ca ca.pem   # checks sys/health, saves config/targets.json (untracked; add creates it, or copy config/targets.example.json)
 vtbx targets                                             # one line per target: token file, present or missing, open
 VAULT_TOKEN=<admin token> vtbx reader lab                # writes the reader policy and role, mints a token into the token file
@@ -134,7 +152,7 @@ The token is the target's token file when it exists, else `$VAULT_TOKEN`, else n
 are skipped. A rejected token file is a `doctor.token` fail with the hint `run: vtbx reader ID`, never a retry
 with `$VAULT_TOKEN`. The summary is at most 6 lines:
 
-```
+```text
 vault_sync   healthy: 2 clusters, 4 nodes, 0 fail, 0 warn
 this month   5 clients (Vault answered 2026-06-01 to 2026-12-31)
 last 12 mo   0 clients (no activity 2025-12-01 to 2026-11-30)
@@ -149,8 +167,9 @@ Exit 1 when any report has a `fail`, 2 for an unknown id, a bad targets file or 
 `sys/mounts`, `sys/auth`, `sys/internal/counters/activity`, `sys/internal/counters/config`,
 `auth/token/lookup-self`. Health and seal-status are unauthenticated.
 
-## Mint a reader token (lab)
+## Mint a reader token by hand (key_rotation lab)
 
+`vtbx reader` and `scripts/mint-reader.sh` are the usual way. This is the manual mint `make live` was built on.
 The token is minted on vault-1 (Enterprise, 18701). vault-s (Community, 18700) is a separate
 cluster where this token is not valid, so it only gets the unauthenticated checks. Use a token you
 already hold with rights to write policies and create tokens.
@@ -232,11 +251,15 @@ HTTP on loopback, so this is not protection against an attacker with root or a d
 ] }
 ```
 
+`vtbx add` writes this file for you; edit it by hand only to fix a value.
+
 - `id`: required, unique, `^[a-z0-9_-]+$`.
 - `label`: shown in the UI; defaults to `id`.
 - `addrs`: required, a non-empty list of node addresses (same rules as `--addr`).
 - `ca_cert`: CA file for `https` addresses.
-- `token_file`: required. `ca_cert` and `token_file` are relative to the repo root.
+- `token_file`: required (`add` sets `.secrets/<id>-reader-token`). Relative paths are read from the repo root;
+  `add` stores a `ca_cert` inside the repo as a relative path and one outside it as an absolute path.
+- `primary`: optional, the active node `reader`, `clients --target` and `check` use; `add` sets it.
 
 A bad file stops serve with exit 2 and names the problem. A token file that is missing or empty
 shows as `token missing` in the UI: Health still runs the checks that need no token, Clients is
@@ -265,7 +288,7 @@ A throwaway one-node Vault Enterprise, container `vtbx-vault` (prefix `vtbx-`), 
 ```sh
 make test-vault-up LICENSE_ENV=path/to/.env   # reads VAULT_LICENSE from that file (default .env), never prints it
 make test-vault-down                          # removes the container, .secrets/test-vault-root, .build/test-vault/
-make e2e LICENSE_ENV=path/to/.env             # add, reader, one login, check, refusal; KEEP=1 keeps the Vault
+make e2e LICENSE_ENV=path/to/.env             # add, reader, login, check, script mint, two refusals; KEEP=1 keeps it
 ```
 
 The dev root token is in `.secrets/test-vault-root`, the CA in `.build/test-vault/ca.pem`. `make e2e` keeps its
