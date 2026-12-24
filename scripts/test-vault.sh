@@ -28,7 +28,7 @@ up() {
   fi
   mkdir -p .secrets .build/test-vault
   chmod 700 .secrets
-  (umask 077; uuidgen | tr 'A-Z' 'a-z' > "$ROOT_FILE")
+  (umask 077; uuidgen | tr '[:upper:]' '[:lower:]' > "$ROOT_FILE")
   local root
   root=$(cat "$ROOT_FILE")
   # -e VAULT_LICENSE with no value copies it from this process, so it is not in any ps line.
@@ -37,15 +37,15 @@ up() {
     -e VAULT_LICENSE -e VAULT_DEV_ROOT_TOKEN_ID \
     "$IMAGE" vault server -dev -dev-tls -dev-listen-address=0.0.0.0:8200 >/dev/null
   # Dev TLS writes vault-ca.pem into a /tmp/vault-tls<random>/ directory in the container.
-  local i path=""
-  for i in $(seq 1 30); do
+  local path=""
+  for _ in $(seq 1 30); do
     path=$(podman exec "$NAME" sh -c 'ls /tmp/vault-tls*/vault-ca.pem 2>/dev/null | head -1' 2>/dev/null || true)
     [ -n "$path" ] && break
     sleep 1
   done
   [ -n "$path" ] || { echo "test-vault: dev CA not found in $NAME" >&2; exit 1; }
   podman cp "$NAME:$path" "$CA"
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" "https://127.0.0.1:$PORT/v1/sys/health" || true)" = 200 ] && {
       echo "test-vault: $NAME up on https://127.0.0.1:$PORT (CA $CA, root token in $ROOT_FILE)"; return; }
     sleep 1

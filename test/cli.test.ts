@@ -127,3 +127,69 @@ test('a token file readable by others adds an info finding with the chmod hint, 
     rmSync(d, { recursive: true, force: true });
   }
 });
+
+const closedAddr = async (): Promise<string> => {
+  const v = await startFakeVault({});
+  await v.close();
+  return v.addr;
+};
+
+test('doctor and clients against an unreachable Vault: exit 1, a fail naming it, no stack, token never printed', async () => {
+  const addr = await closedAddr();
+  for (const cmd of ['doctor', 'clients']) {
+    const t = io();
+    const code = await main([cmd, '--json', '--addr', addr, '--timeout', '500'], { VAULT_TOKEN: TOKEN }, t.io);
+    assert.equal(code, 1, cmd);
+    const report = JSON.parse(t.out.join(''));
+    assert.ok(report.findings.some((f: { severity: string; detail: string }) => f.severity === 'fail' && /unreachable/.test(f.detail)), cmd);
+    assert.equal(t.err.join('').includes(' at '), false, `${cmd}: no stack`);
+    assert.equal((t.out.join('') + t.err.join('')).includes(TOKEN), false, cmd);
+  }
+});
+
+test('--timeout bounds a slow node; a bad --timeout is a usage error before any call', async () => {
+  const v = await startFakeVault({ '/v1/sys/health': () => ({ status: 200, body: {}, delayMs: 2000 }) });
+  try {
+    const t = io();
+    const started = Date.now();
+    const code = await main(['doctor', '--json', '--addr', v.addr, '--timeout', '150'], { VAULT_TOKEN: TOKEN }, t.io);
+    assert.equal(code, 1);
+    assert.ok(Date.now() - started < 1500, 'gave up well before the 2 s answer');
+    assert.ok(JSON.parse(t.out.join('')).findings.some((f: { id: string; severity: string }) => f.id === 'doctor.reachable' && f.severity === 'fail'));
+    const before = v.calls.length;
+    const bad = io();
+    assert.equal(await main(['doctor', '--addr', v.addr, '--timeout', 'soon'], { VAULT_TOKEN: TOKEN }, bad.io), 2);
+    assert.match(bad.err.join(''), /invalid --timeout/);
+    assert.equal(v.calls.length, before, 'no call for a usage error');
+  } finally {
+    await v.close();
+  }
+});
+
+test('doctor with no token: one warn, no authenticated call, exit 0', async () => {
+  const v = await vault(false);
+  try {
+    const t = io();
+    const code = await main(['doctor', '--json', '--addr', v.addr], {}, t.io);
+    assert.equal(code, 0);
+    const report = JSON.parse(t.out.join(''));
+    const tok = report.findings.filter((f: { id: string }) => f.id === 'doctor.token');
+    assert.equal(tok.length, 1);
+    assert.equal(tok[0].severity, 'warn');
+    assert.match(tok[0].detail, /no token configured/);
+    assert.equal(v.calls.some((c) => c.token !== undefined), false, 'no call carried a token');
+    assert.equal(v.calls.some((c) => ['/v1/auth/token/lookup-self', '/v1/sys/mounts', '/v1/sys/auth'].includes(c.path)), false);
+  } finally {
+    await v.close();
+  }
+});
+
+test('fake vault: close() cancels a delayed answer, so the process has no timer left', async () => {
+  const v = await startFakeVault({ '/v1/slow': () => ({ status: 200, body: {}, delayMs: 60_000 }) });
+  const req = fetch(`${v.addr}/v1/slow`).catch(() => null);
+  while (v.calls.length === 0) await new Promise((r) => setTimeout(r, 5));
+  const before = process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+  await v.close();
+  await req;
+  assert.equal(process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length, before - 1);
+});

@@ -86,8 +86,10 @@ test('diff markdown and csv cell', () => {
   const md = toMarkdown(r, { top: 5 });
   assert.ok(nsRows(md, 'Summary').some((l) => l.includes('26.67')));
   assert.ok(nsRows(md, 'Top 5 up').some((l) => l.startsWith('| payments/ |')));
-  const csv = toCsv((r.data as any).namespaces, { locale: 'eu' });
-  assert.ok(csv.split('\n').some((l) => l.startsWith('payments/;')));
+  const lines = toCsv((r.data as any).namespaces, { locale: 'eu' }).split('\n');
+  assert.equal(lines[0], 'namespace;old_clients;new_clients;delta_clients;old_mounts;new_mounts;delta_mounts;non_production');
+  assert.ok(lines.includes('payments/;10;20;10;1;2;1;false'), 'every cell of a growing namespace');
+  assert.ok(lines.includes('payments/eu/;15;8;-7;1;1;0;true'), 'a negative delta and a non-production flag');
 });
 
 test('namespaces markdown', () => {

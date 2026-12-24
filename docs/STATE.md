@@ -101,16 +101,29 @@ Done:
 - `as any` in `src/app/run.ts` (2) and `any` in `src/api/targets.ts` (2): replaced with real types.
 - The unused `more` parameter in `test/doctor.test.ts`: removed.
 - Test temp folders: every test file removes its folders (`after` or `finally`); a full `npm test` leaves 0 new `vtbx-*` folders in `$TMPDIR` (counted before and after).
+- `[::1]` counts as loopback for `http`; `ftp:` and other schemes get their own error naming the scheme (`config.ts`; `config.test.ts`). Closed 2026-12-24.
+- A node answering 307 or 403 on health is no longer its own group: it gets no token call and an info `token_scope` finding (`doctor.ts`; `doctor.test.ts`). Closed 2026-12-24.
+- Bob's review (`article/bobs_opinion.md`, 2026-12-24): a 403 on `lookup-self` now hints at expiry and `vtbx reader`;
+  a test allows only `src/app/reader.ts` to import `VaultWriter` (`test/writer-fence.test.ts`); `reader` reads its policy
+  before the PUT and says when it replaced a different one; `docs/usage.md` says which admin token to use and what
+  sign-in does not protect. Closed 2026-12-24.
 
-Still open:
+- Doctor: a non-200 answer (seal-status, licence, mounts, auths) shows Vault's first error after the status, one line, at
+  most 120 characters (`doctor.ts` `guard`; `doctor.test.ts`).
+- Consumption: the old schema runs through `countClients` in a test (`consumption-count.test.ts`); the entitlement
+  evidence carries `status`.
+- Live harness: `same-data.ts` exits 2 for a report without data (was 1, like a mismatch); `live.sh` stops on any
+  step exit other than 0, 1 and 2 with exit 1; a CLI-level test pins the comparator's exits (`same-data.test.ts`).
+- Tests: CLI tests for an unreachable Vault, `--timeout` and the no-token path (`cli.test.ts`); the fake Vault cancels
+  delayed answers on `close()`, with a test; the diff CSV test checks the header and every cell of two rows.
+- Proven red by mutation on 2026-12-24 (code broken on purpose, test run, code restored): no 429 retry; a timeout that
+  covers headers only (the body-stall test then hangs instead of passing); `noToken` not wired; `--timeout` ignored;
+  clients rethrowing an unreachable Vault. Each new test also failed against the old code before its fix.
+- Cosmetics: `make help` matches digits; `Record<string, any>` is gone from `src` (`cli.ts` types its flags from the
+  `parseArgs` options; the body helpers return `Record<string, unknown>`); the `fixN:` test title prefixes are gone;
+  `make verify` runs shellcheck, and every script is clean.
 
-- Config (`src/config.ts`): `ftp:` gets the generic http error; `[::1]` is rejected as non-loopback.
-- Doctor (`src/instruments/doctor.ts`): a node answering 307 or 403 on health becomes its own group and the check target of that group; a non-200 seal-status shows as "HTTP n".
-- Consumption: the old schema is normalized in tests (`consumption-count.test.ts`) but not run through `countClients`; the entitlement finding's evidence has `limit`, `value`, `by` but not the status.
-- Live harness (`scripts/live.sh`, `scripts/same-data.ts`): any exit other than 2 counts as data; "not comparable" exits 1 like a mismatch; no CLI-level test for that exit.
-- Tests: no CLI tests for unreachable, `--timeout` or the no-token wiring in `test/cli.test.ts`; fake-vault delayed answers keep their timers after `close()`; the diff CSV test in `test/render.test.ts` checks only the namespace cell.
-- Tests, not re-proven red: the 429 retry test (`test/client.test.ts`) cannot fail against the old code, because `retryable` already had 429 in ccf8d22; the body-stall test was not re-checked against the old code.
-- Cosmetics: `make help` matches hyphens but not digits (no target has digits); `Record<string, any>` twice in `src/cli.ts` (`consumption`, `output`) and in `doctor.ts`/`clients.ts` body helpers; the `fixN:` title prefixes in `test/doctor.test.ts` (most likely the "leftover test title"; not re-checked against the original note).
+Still open: none (2026-12-24).
 
 ## Final fix wave (2026-12-18)
 

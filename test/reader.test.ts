@@ -15,12 +15,12 @@ const ROLE = 'auth/token/roles/vault-toolbox-reader';
 const MINT = 'auth/token/create/vault-toolbox-reader';
 const policyText = readFileSync(new URL('../policy/vault-toolbox-reader.hcl', import.meta.url), 'utf8');
 
-async function vault(o: { health?: Record<string, unknown>; caps?: Record<string, string[]>; roleStatus?: number } = {}) {
+async function vault(o: { health?: Record<string, unknown>; caps?: Record<string, string[]>; roleStatus?: number; prior?: string } = {}) {
   const caps = o.caps ?? { [POL]: ['update'], [ROLE]: ['create', 'update'], [MINT]: ['update'] };
   return startFakeVault({
     '/v1/sys/health': () => ({ status: 200, body: { initialized: true, sealed: false, version: '2.2.2+ent', cluster_name: 'c1', ...o.health } }),
     '/v1/sys/capabilities-self': () => ({ status: 200, body: { data: caps } }),
-    [`/v1/${POL}`]: () => ({ status: 204 }),
+    [`/v1/${POL}`]: (req) => (req.method === 'GET' && o.prior !== undefined ? { status: 200, body: { data: { policy: o.prior } } } : { status: 204 }),
     [`/v1/${ROLE}`]: () => ({ status: o.roleStatus ?? 204 }),
     [`/v1/${MINT}`]: () => ({ status: 200, body: { auth: { client_token: TOKEN, lease_duration: 3600 } } }),
   });
@@ -179,4 +179,16 @@ test('parseTtl: 24h, 90m ok; 5m, 769h, 1d, empty refused', () => {
   assert.equal(parseTtl('90m'), '90m');
   assert.equal(parseTtl('768h'), '768h');
   for (const bad of ['5m', '769h', '1d', '', '0h', '10', '-1h']) assert.throws(() => parseTtl(bad), UsageError, bad);
+});
+
+test('reader: a hand-edited policy of its name is replaced, and the success line says so', async () => {
+  for (const [prior, said] of [['path "sys/*" { capabilities = ["read"] }', true], [policyText, false]] as const) {
+    const v = await vault({ prior });
+    try {
+      const r = await run(mk(v.addr), { VAULT_TOKEN: ADMIN });
+      assert.equal(r.exit, 0);
+      assert.equal(/replaced a different policy of that name/.test(r.lines[0]!), said, r.lines[0]);
+      assert.ok(v.calls.some((c) => c.method === 'PUT' && c.path === `/v1/${POL}`));
+    } finally { await v.close(); }
+  }
 });

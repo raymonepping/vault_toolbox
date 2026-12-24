@@ -16,7 +16,8 @@ export interface Config {
 
 export class UsageError extends Error {}
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost']);
+// URL.hostname keeps the brackets on IPv6: [::1].
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const FALSY = new Set(['', '0', 'false', 'no', 'off']);
 
 export function loadConfig(
@@ -52,8 +53,10 @@ export function loadConfig(
     }
     if (u.protocol === 'https:') {
       if (!env.VAULT_CACERT) throw new UsageError(`https address ${a} needs VAULT_CACERT`);
-    } else if (u.protocol !== 'http:' || !LOOPBACK.has(u.hostname)) {
-      throw new UsageError(`http is allowed only for 127.0.0.1 or localhost: ${a}`);
+    } else if (u.protocol !== 'http:') {
+      throw new UsageError(`unsupported scheme ${u.protocol} in ${a}: use https (or http for 127.0.0.1, localhost or [::1])`);
+    } else if (!LOOPBACK.has(u.hostname)) {
+      throw new UsageError(`http is allowed only for 127.0.0.1, localhost or [::1]: ${a}`);
     }
   }
 

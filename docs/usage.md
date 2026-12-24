@@ -24,7 +24,7 @@ fresh numbers, and `reader ID` again when the token expires (24h by default, at 
 
 - Addresses: `--addr URL` (repeatable), else `VTBX_ADDRS` (comma separated), else `VAULT_ADDR`.
 - Token: `VAULT_TOKEN_FILE` (preferred) or `VAULT_TOKEN`. A token is never printed.
-- `https` needs `VAULT_CACERT`. `http` only for `127.0.0.1` or `localhost`.
+- `https` needs `VAULT_CACERT`. `http` only for `127.0.0.1`, `localhost` or `[::1]`; any other scheme is a usage error that names it.
 - `VAULT_SKIP_VERIFY` set to anything truthy is a usage error.
 
 Exit codes: 0 no `fail`, 1 any `fail`, 2 usage or input error, 3 unexpected error. A write failure with `--out` also exits 2, after stdout was printed.
@@ -137,6 +137,11 @@ vtbx clients --target lab
   file and a rename, so a symlink there is replaced, never followed. An old token is not revoked.
 - A failure after step 1 or 2 exits 1 and names the done and failed steps. The steps are idempotent: run again.
 - `VAULT_TOKEN` with whitespace or a control character is a usage error (exit 2) before any call. The token is never printed.
+- Step 1 reads the policy first: if one of that name exists and differs, the success line says it was replaced.
+- Use a short-lived admin token, not a root token, and unset `VAULT_TOKEN` afterwards: it sits in the shell's
+  environment while `reader` runs. A scoped token needs `create` and `update` on the policy, the role and
+  `auth/token/create/vault-toolbox-reader`; it does not need the reader policy itself, because the mint goes through
+  the role. `vault/policies/disposable-admin.hcl` in vault_disposable is a working (broader) example: it also seeds.
 
 ## Check a target
 
@@ -202,8 +207,10 @@ Needs key_rotation up (`make up` there) and the token above. `make live` runs `s
 3. Runs `doctor --json` a second time and compares the two `data` blocks with `scripts/same-data.ts`.
    Only `skew_s` and `checks[].token.ttl_s` may differ.
 
-Findings (exit 1) are data and the run continues; exit 2 from a step stops it. The script prints one
-line per step with its exit code. Exit: 2 usage error, 1 data mismatch, else 0.
+Findings (exit 1) are data and the run continues. Exit 2 from a step stops the run with exit 2; any other exit
+(3, an unexpected error) stops it with exit 1. A report with no `data` to compare is an input error (exit 2), not a
+mismatch. The script prints one line per step with its exit code. Exit: 2 usage or input error, 1 data mismatch or a
+crashed step, else 0.
 
 ## vtbx serve
 
@@ -224,7 +231,9 @@ Flags:
 
 Sign-in: every `/api` route except `GET /api/health` and `/api/session` needs a session. The key is
 `.secrets/serve-token` in the repo root: 64 hex characters, created on first start with mode 600.
-Serve prints the file's path, never the key. A key file readable by group or others, empty or
+Serve prints the file's path, never the key. The key sits in `.secrets/` next to the reader tokens: sign-in keeps out
+browser pages and local users who cannot read that folder, not someone who can (they could read the reader token too).
+Serve is for one user on one machine. A key file readable by group or others, empty or
 malformed stops serve with exit 2 (`chmod 600 <path>`, or delete it to get a new key). `make open`
 (macOS) copies the key to the clipboard and opens `/login` on port 18860 (`make open VTBX_PORT=N` for
 another); paste it there. The key stays on the clipboard and Universal Clipboard may sync it to your

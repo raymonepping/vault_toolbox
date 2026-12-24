@@ -26,3 +26,28 @@ test('a report without a data object is not comparable', () => {
   assert.equal(hasData({ data: { nodes: [] } }), true);
   for (const bad of [{}, { data: null }, { data: 'x' }, null, []]) assert.equal(hasData(bad), false);
 });
+
+// The CLI exits are what scripts/live.sh acts on: 0 same, 1 differs, 2 input error (nothing compared).
+test('same-data.ts exits 0 same, 1 differs, 2 for a report without data or unreadable JSON', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'vtbx-same-'));
+  try {
+    const f = (n: string, v: unknown) => { const p = join(dir, n); writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v)); return p; };
+    const a = f('a.json', run('active', 0, 100));
+    const cli = (x: string, y: string) => spawnSync(process.execPath, [new URL('../scripts/same-data.ts', import.meta.url).pathname, x, y], { encoding: 'utf8' });
+    assert.equal(cli(a, f('b.json', run('active', 5, 50))).status, 0);
+    const differs = cli(a, f('c.json', run('standby', 0, 100)));
+    assert.equal(differs.status, 1);
+    assert.match(differs.stdout, /doctor data differs/);
+    const none = cli(a, f('d.json', { findings: [] }));
+    assert.equal(none.status, 2);
+    assert.match(none.stderr, /not comparable/);
+    assert.equal(cli(a, f('e.json', '{not json')).status, 2);
+    assert.equal(cli(a, join(dir, 'missing.json')).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

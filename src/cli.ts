@@ -57,6 +57,37 @@ const FLAGS: Record<string, string[]> = {
   serve: ['port', 'targets', 'dev-ui-port'],
 };
 
+const OPTIONS = {
+  addr: { type: 'string', multiple: true },
+  namespace: { type: 'string' },
+  timeout: { type: 'string' },
+  json: { type: 'boolean' },
+  'no-color': { type: 'boolean' },
+  out: { type: 'string' },
+  file: { type: 'string' },
+  filter: { type: 'string' },
+  old: { type: 'string' },
+  new: { type: 'string' },
+  entitlement: { type: 'string' },
+  top: { type: 'string' },
+  'suggest-threshold': { type: 'string' },
+  'csv-locale': { type: 'string' },
+  start: { type: 'string' },
+  end: { type: 'string' },
+  port: { type: 'string' },
+  targets: { type: 'string' },
+  ttl: { type: 'string' },
+  print: { type: 'boolean' },
+  target: { type: 'string' },
+  ca: { type: 'string' },
+  primary: { type: 'string' },
+  label: { type: 'string' },
+  'token-file': { type: 'string' },
+  'dev-ui-port': { type: 'string' },
+} as const;
+// The exact type parseArgs gives for these options: string flags are string | undefined, addr is string[].
+type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof OPTIONS }>>['values'];
+
 type Io = { stdout(s: string): void; stderr(s: string): void; now?: () => Date };
 
 function posInt(name: string, v: string | undefined, dflt?: number): number | undefined {
@@ -65,7 +96,7 @@ function posInt(name: string, v: string | undefined, dflt?: number): number | un
   return Number(v);
 }
 
-async function consumption(sub: string | undefined, v: Record<string, any>, io: Io, now: Date): Promise<number> {
+async function consumption(sub: string | undefined, v: Values, io: Io, now: Date): Promise<number> {
   const top = posInt('top', v.top, 10)!;
   const csvLocale = v['csv-locale'] ?? 'en';
   if (csvLocale !== 'en' && csvLocale !== 'eu') throw new UsageError('--csv-locale must be en or eu');
@@ -89,7 +120,7 @@ async function consumption(sub: string | undefined, v: Record<string, any>, io: 
 }
 
 // The service has rendered everything before the first byte is written.
-async function output(io: Io, v: Record<string, any>, res: CommandResult, color: boolean): Promise<number> {
+async function output(io: Io, v: Values, res: CommandResult, color: boolean): Promise<number> {
   io.stdout(v.json ? JSON.stringify(res.report, null, 2) + '\n' : renderHuman(res.report, { color }));
   if (v.out) await writeOut(io, v.out, res.files, res.base);
   return res.exitCode;
@@ -110,7 +141,7 @@ async function writeOut(io: Io, dir: string, files: Record<string, string>, base
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 // --target fills the address, CA and token from a saved target, so it cannot mix with --addr or VTBX_ADDRS.
-function fromTarget(v: Record<string, any>, env: NodeJS.ProcessEnv, primaryFirst: boolean) {
+function fromTarget(v: Values, env: NodeJS.ProcessEnv, primaryFirst: boolean) {
   if (!v.target) {
     if (v.targets) throw new UsageError('--targets needs --target');
     return { env, addr: v.addr as string[] | undefined, tokenPath: undefined };
@@ -131,34 +162,7 @@ async function dispatch(
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: {
-        addr: { type: 'string', multiple: true },
-        namespace: { type: 'string' },
-        timeout: { type: 'string' },
-        json: { type: 'boolean' },
-        'no-color': { type: 'boolean' },
-        out: { type: 'string' },
-        file: { type: 'string' },
-        filter: { type: 'string' },
-        old: { type: 'string' },
-        new: { type: 'string' },
-        entitlement: { type: 'string' },
-        top: { type: 'string' },
-        'suggest-threshold': { type: 'string' },
-        'csv-locale': { type: 'string' },
-        start: { type: 'string' },
-        end: { type: 'string' },
-        port: { type: 'string' },
-        targets: { type: 'string' },
-        ttl: { type: 'string' },
-        print: { type: 'boolean' },
-        target: { type: 'string' },
-        ca: { type: 'string' },
-        primary: { type: 'string' },
-        label: { type: 'string' },
-        'token-file': { type: 'string' },
-        'dev-ui-port': { type: 'string' },
-      },
+      options: OPTIONS,
     });
   } catch (e) {
     io.stderr(`${(e as Error).message}\n${USAGE}`);

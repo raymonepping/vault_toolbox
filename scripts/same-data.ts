@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Compare the `data` blocks of two reports. Only clock and token-age values may differ.
+// Exit 0 same data, 1 data differs, 2 usage or input error (unreadable, not JSON, or no data object to compare).
 import { readFileSync } from 'node:fs';
 
 // Paths with [] match every array element: data.nodes[].skew_s, data.checks[].token.ttl_s.
@@ -48,8 +49,9 @@ if (import.meta.main) {
     const [ra, rb] = [JSON.parse(readFileSync(fa, 'utf8')), JSON.parse(readFileSync(fb, 'utf8'))];
     for (const [f, r] of [[fa, ra], [fb, rb]] as const) {
       if (!hasData(r)) {
-        process.stdout.write(`doctor data not comparable: ${f} has no data object\n`);
-        process.exit(1);
+        // A report without data is an input error, not a mismatch: nothing was compared.
+        process.stderr.write(`doctor data not comparable: ${f} has no data object\n`);
+        process.exit(2);
       }
     }
     diffs = diffData(ra, rb);

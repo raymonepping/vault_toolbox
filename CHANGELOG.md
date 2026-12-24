@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `doctor`: a 403 on `lookup-self` hints that the token may have expired and names `vtbx reader`.
+- `reader` reads the policy `vault-toolbox-reader` before it writes and says when it replaced a different one.
+- A test fences `VaultWriter`: only `src/app/reader.ts` may import it.
+- `doctor`: a non-200 answer shows Vault's first error after the status (`HTTP 500: ...`).
+- `consumption count`: the entitlement finding's evidence carries `status`.
+- `scripts/same-data.ts` exits 2 for a report without data; `scripts/live.sh` stops on a crashed step.
+- `make verify` runs shellcheck on `scripts/`. `make help` lists targets with digits.
+- `http://[::1]` counts as loopback. An address with another scheme (`ftp:`) is a usage error that names the scheme.
+- `doctor`: a node that answers 307 or 403 on `sys/health` gets no token call and is not a cluster of its own; an info
+  `token_scope` finding says its authenticated checks were skipped.
+
 ## 0.4.0 - 2026-12-24
 
 - `vtbx add ID --addr URL ...` saves a target after checking `sys/health`; `vtbx targets` lists them; `doctor` and

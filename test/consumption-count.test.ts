@@ -21,6 +21,17 @@ test('old schema normalizes', () => {
   assert.equal(doc.months[0]?.new_clients, 0);
 });
 
+test('old schema runs through countClients: distinct_entities and non_entity_tokens become the counts', () => {
+  const r = countClients(load('activity-old-schema.json'), { top: 50, now: NOW, entitlement: 8 });
+  const d = r.data as Data;
+  assert.deepEqual(d.totals.summed_namespaces, { clients: 10, entity_clients: 7, non_entity_clients: 3, acme_clients: 0, secret_syncs: 0 });
+  assert.equal(d.totals.reported.clients, 10);
+  assert.deepEqual(d.namespaces.map((n: any) => [n.namespace, n.clients, n.entity_clients, n.non_entity_clients]), [['root', 7, 5, 2], ['team-a/', 3, 2, 1]]);
+  assert.equal(r.findings.filter((f) => f.id === 'consumption.total_mismatch').length, 0, 'the namespaces add up to the reported total');
+  const e = r.findings.find((f) => f.id === 'consumption.entitlement')!;
+  assert.deepEqual(e.evidence, { limit: 8, value: 10, status: 'over', by: 2 });
+});
+
 test('missing by_namespace throws InputError naming the source', () => {
   assert.throws(() => normalizeActivity({ data: {} }, 'broken.json'), (e: Error) => e instanceof InputError && e.message.includes('broken.json'));
 });

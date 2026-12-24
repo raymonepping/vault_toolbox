@@ -10,7 +10,7 @@ export function healthMode(status: number): string {
   )[status] ?? 'unknown';
 }
 
-type Body = Record<string, any>;
+type Body = Record<string, unknown>;
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const asBody = (j: unknown): Body => (j && typeof j === 'object' ? (j as Body) : {});
 
@@ -55,7 +55,11 @@ function guard(r: VaultReply, path: string, subject: string, id: string, title: 
     return mk(subject, id, title, 'warn', `forbidden (token lacks read on ${path})`, { status: 403 },
       `grant read on ${path} to the token`);
   }
-  return mk(subject, id, title, 'warn', `HTTP ${r.status}`, { status: r.status });
+  // Vault's first error says why (a 500 on seal-status names the cause): one line, at most 120 characters.
+  const errs = asBody(r.json).errors;
+  const first = Array.isArray(errs) && typeof errs[0] === 'string' ? errs[0].replace(/[\s\p{Cc}]+/gu, ' ').trim() : '';
+  const said = first.length > 120 ? `${first.slice(0, 117)}...` : first;
+  return mk(subject, id, title, 'warn', said ? `HTTP ${r.status}: ${said}` : `HTTP ${r.status}`, { status: r.status });
 }
 
 async function inspectNode(c: VaultClient, now: Date, fs: Finding[]): Promise<NodeInfo> {
@@ -73,7 +77,7 @@ async function inspectNode(c: VaultClient, now: Date, fs: Finding[]): Promise<No
   const version: string | null = typeof b.version === 'string' ? b.version : null;
   const enterprise = version === null ? null : version.includes('+ent');
   const info: NodeInfo = {
-    addr, mode, version, enterprise, sealed: b.sealed ?? null, initialized: b.initialized ?? null,
+    addr, mode, version, enterprise, sealed: typeof b.sealed === 'boolean' ? b.sealed : null, initialized: typeof b.initialized === 'boolean' ? b.initialized : null,
     seal_type: null, cluster_name: typeof b.cluster_name === 'string' ? b.cluster_name : null, skew_s: null,
   };
   fs.push(mk(addr, 'reachable', 'Reachable', 'ok', `HTTP ${h.status}`, { status: h.status }));
@@ -122,7 +126,10 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
     const t = await c.get('/v1/auth/token/lookup-self');
     // 412: a performance secondary that does not hold this token (tokens are local to a cluster).
     if (t.status === 403 || t.status === 412) {
-      rejected = mk(addr, 'token', 'Token', 'fail', 'token rejected', { status: t.status }, 'check VAULT_TOKEN_FILE or VAULT_TOKEN');
+      // A 403 cannot prove expiry, but a reader token past its TTL is the likeliest cause.
+      rejected = mk(addr, 'token', 'Token', 'fail', 'token rejected', { status: t.status }, t.status === 403
+        ? 'expired or revoked? mint a new one with vtbx reader <target>; else check VAULT_TOKEN_FILE or VAULT_TOKEN'
+        : 'check VAULT_TOKEN_FILE or VAULT_TOKEN');
       return;
     }
     const g = guard(t, 'auth/token/lookup-self', addr, 'token', 'Token');
@@ -147,7 +154,8 @@ async function authChecks(c: VaultClient, info: NodeInfo, cluster: string | null
       const r = await c.get(`/v1/${path}`);
       const g = guard(r, path, addr, 'license', 'Licence');
       if (g) return void fs.push(g);
-      const exp = asBody(asBody(asBody(r.json).data).autoloaded).expiration_time;
+      const raw = asBody(asBody(asBody(r.json).data).autoloaded).expiration_time;
+      const exp = typeof raw === 'string' ? raw : '';
       const days = Math.floor((Date.parse(exp) - now.getTime()) / 86_400_000);
       if (Number.isNaN(days)) return void fs.push(mk(addr, 'license', 'Licence', 'warn', 'no expiry time in reply'));
       fs.push(mk(addr, 'license', 'Licence', days < 0 ? 'fail' : days < 30 ? 'warn' : 'ok',
@@ -229,6 +237,11 @@ export async function runDoctor(clients: VaultClient[], opts: { now?: Date; noTo
     const groups = new Map<string, NodeInfo[]>();
     for (const n of reachable) {
       if (n.mode === 'sealed' || n.mode === 'not-initialized') continue;
+      // Health redirected or forbidden (307, 403): no cluster to place it in, and no reason to trust it with the token.
+      if (n.mode === 'unknown' && !n.cluster_name) {
+        findings.push(mk(n.addr, 'token_scope', 'Token scope', 'info', 'health not readable: authenticated checks skipped'));
+        continue;
+      }
       const key = n.cluster_name ? `cluster:${n.cluster_name}` : n.addr;
       groups.set(key, [...(groups.get(key) ?? []), n]);
     }

@@ -103,7 +103,7 @@ export function countClients(
       severity: status === 'under' ? 'ok' : status === 'exact' ? 'warn' : 'fail',
       title: `Clients are ${status} the entitlement`,
       detail: `${plural(value, 'client')} against an entitlement of ${opts.entitlement} (${status}, by ${by}).`,
-      evidence: { limit: opts.entitlement, value, by },
+      evidence: { limit: opts.entitlement, value, status, by },
     });
   }
 

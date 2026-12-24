@@ -5,7 +5,7 @@ LICENSE_ENV ?= .env
 .PHONY: test-vault-up test-vault-down e2e help test typecheck verify doctor clients consumption live serve open ui-install ui-build ui-dev ui-typecheck ui-test
 
 help: ## List targets
-	@grep -E '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
+	@grep -E '^[a-z0-9_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
 
 test: ## Run the unit tests
 	npm test
@@ -13,7 +13,8 @@ test: ## Run the unit tests
 typecheck: ## tsc --noEmit
 	npm run typecheck
 
-verify: test typecheck ## Tests, typecheck, gitleaks when installed
+verify: test typecheck ## Tests, typecheck, shellcheck and gitleaks when installed
+	@if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/*.sh && echo "shellcheck: scripts clean"; else echo "shellcheck not installed: skipped"; fi
 	@if command -v gitleaks >/dev/null 2>&1; then gitleaks dir . --redact --no-banner; else echo "gitleaks not installed: skipped"; fi
 
 doctor: ## Cluster health report (ARGS=...)

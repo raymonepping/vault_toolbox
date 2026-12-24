@@ -19,7 +19,7 @@ const mk = (id: string, title: string, severity: Finding['severity'], detail: st
 const hostOf = (r: VaultReply): string => {
   try { return new URL(r.location ?? '').host; } catch { return r.location ?? 'unknown'; }
 };
-const obj = (v: unknown): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {});
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 export async function runClients(
   client: VaultClient,
@@ -74,7 +74,7 @@ export async function runClients(
   if (a.status !== 200) return fail(`HTTP ${a.status}`, { status: a.status });
 
   const data = obj(a.json).data;
-  if (data === null || data === undefined || (Array.isArray(obj(data).by_namespace) && obj(data).by_namespace.length === 0)) {
+  if (data === null || data === undefined || (Array.isArray(obj(data).by_namespace) && (obj(data).by_namespace as unknown[]).length === 0)) {
     extra.push(mk('clients.no_activity', 'Client activity', 'info', 'no activity in this window'));
     return finish(extra, countEmpty(), empty);
   }

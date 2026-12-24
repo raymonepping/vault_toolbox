@@ -60,7 +60,7 @@ ok client-login
 # 4. check, retried up to 30 s until this month shows at least 1 client
 unset VAULT_TOKEN
 n=0; rc=0
-for i in $(seq 1 10); do
+for _ in $(seq 1 10); do
   rc=0; cli check test-vault --targets "$TARGETS" --out "$REPORTS" >"$E2E/check.out" || rc=$?
   n=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
     const f=(o)=>{ if(o&&typeof o==="object"){ for(const k of Object.keys(o)){ if(/^(total_?clients|clients)$/i.test(k)&&typeof o[k]==="number") return o[k]; const v=f(o[k]); if(v!==undefined) return v; } } };

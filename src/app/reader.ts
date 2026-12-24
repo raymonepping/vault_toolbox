@@ -82,7 +82,12 @@ export async function runReader(o: {
   const fail = (step: string, status: number) => ({ exit: 1 as const, lines: [`failed at ${step} (HTTP ${status}); done: ${done.join(', ') || 'nothing'}; the steps are idempotent, run again`] });
   // A network failure mid-write counts as status 0, so it reports the done steps instead of crashing.
   const lost = () => ({ status: 0, json: null });
-  const pol = await w.put(`/v1/sys/policies/acl/${NAME}`, { policy: readFileSync(fileURLToPath(new URL(`../../${POLICY_FILE}`, import.meta.url)), 'utf8') }).catch(lost);
+  const policy = readFileSync(fileURLToPath(new URL(`../../${POLICY_FILE}`, import.meta.url)), 'utf8');
+  // Read first so a hand-edited policy of this name is not replaced in silence. No read capability: say nothing.
+  const before = await w.get(`/v1/sys/policies/acl/${NAME}`).catch(() => null);
+  const prior = before?.status === 200 ? (before.json as { data?: { policy?: unknown } } | null)?.data?.policy : undefined;
+  const replaced = typeof prior === 'string' && prior.trim() !== policy.trim();
+  const pol = await w.put(`/v1/sys/policies/acl/${NAME}`, { policy }).catch(lost);
   if (pol.status >= 300) return fail('policy', pol.status);
   done.push('policy');
   const role = await w.post(`/v1/auth/token/roles/${NAME}`, {
@@ -109,5 +114,5 @@ export async function runReader(o: {
     return { exit: 1, lines: [`minted a token but could not write ${shownTokenPath(t, o.root)}; it is lost and expires at its TTL; run again`] };
   }
   const ttl = typeof auth.lease_duration === 'number' && auth.lease_duration > 0 ? show(auth.lease_duration) : o.ttl;
-  return { exit: 0, lines: [`reader token for ${t.id}: ttl ${ttl}, policy ${NAME}, written to ${shownTokenPath(t, o.root)} (0600)`] };
+  return { exit: 0, lines: [`reader token for ${t.id}: ttl ${ttl}, policy ${NAME}${replaced ? ' (replaced a different policy of that name)' : ''}, written to ${shownTokenPath(t, o.root)} (0600)`] };
 }

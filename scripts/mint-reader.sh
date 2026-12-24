@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 NAME=vault-toolbox-reader
 usage() { echo "mint-reader: $1" >&2; exit 2; }
-addr= ca= out= ttl=24h
+addr='' ca='' out='' ttl=24h
 while [ $# -gt 0 ]; do
   case $1 in
     --addr|--ca|--out|--ttl) [ $# -ge 2 ] || usage "$1 needs a value"
@@ -58,7 +58,7 @@ step role vault write "auth/token/roles/$NAME" allowed_policies="$NAME" orphan=t
   token_explicit_max_ttl="$ttl" token_no_default_policy=true
 
 # Private temp file in the same folder (unpredictable name), then rename: an existing file or symlink at $out is replaced, never written through.
-dir=$(dirname "$out"); [ -d "$dir" ] || mkdir -m 700 -p "$dir"
+dir=$(dirname "$out"); [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; }
 tmp=$(umask 077; mktemp "$dir/.reader-token.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 if vault token create -role="$NAME" -ttl="$ttl" -field=token > "$tmp" && mv -f "$tmp" "$out"; then :; else

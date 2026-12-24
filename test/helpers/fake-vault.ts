@@ -20,6 +20,8 @@ export async function startFakeVault(
   routes: Record<string, (req: IncomingMessage) => FakeRoute>,
 ): Promise<{ addr: string; calls: FakeCall[]; close(): Promise<void> }> {
   const calls: FakeCall[] = [];
+  // Delayed answers still pending at close() are cancelled, so no timer outlives the server.
+  const pending = new Set<NodeJS.Timeout>();
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -33,10 +35,12 @@ export async function startFakeVault(
       namespace: req.headers['x-vault-namespace'] as string | undefined,
     });
     const route = routes[path]?.(req) ?? { status: 404, body: { errors: [] } };
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      pending.delete(timer);
       res.writeHead(route.status, { 'content-type': 'application/json', ...route.headers });
       res.end(route.body === undefined ? '' : JSON.stringify(route.body));
     }, route.delayMs ?? 0);
+    pending.add(timer);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as AddressInfo;
@@ -45,6 +49,8 @@ export async function startFakeVault(
     calls,
     close: () =>
       new Promise<void>((r) => {
+        for (const t of pending) clearTimeout(t);
+        pending.clear();
         server.closeAllConnections();
         server.close(() => r());
       }),

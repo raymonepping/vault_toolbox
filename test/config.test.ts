@@ -25,6 +25,12 @@ test('https without VAULT_CACERT is a usage error', () => {
 test('http only for loopback', () => {
   assert.throws(() => loadConfig({ VAULT_ADDR: 'http://10.0.0.5:8200' }, {}), UsageError);
   assert.doesNotThrow(() => loadConfig({ VAULT_ADDR: 'http://localhost:8200' }, {}));
+  assert.doesNotThrow(() => loadConfig({ VAULT_ADDR: 'http://[::1]:8200' }, {}));
+  assert.throws(() => loadConfig({ VAULT_ADDR: 'http://[::2]:8200' }, {}), /http is allowed only/);
+});
+
+test('a scheme other than http or https is named in the error', () => {
+  assert.throws(() => loadConfig({ VAULT_ADDR: 'ftp://127.0.0.1:8200' }, {}), /unsupported scheme ftp: in ftp:\/\/127\.0\.0\.1:8200: use https/);
 });
 
 test('VAULT_TOKEN_FILE is read and trimmed, and wins over VAULT_TOKEN', () => {
