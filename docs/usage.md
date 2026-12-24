@@ -99,7 +99,7 @@ vtbx clients --target lab
 - With one cluster that has an active node, `add` stores its address as `primary`. With several, pass `--primary URL`.
   `clients --target` asks the primary; `serve` ignores it.
 - `--token-file` defaults to `.secrets/<id>-reader-token`. `--target` cannot be combined with `--addr` or `VTBX_ADDRS`.
-- `--targets FILE` works on all of these. Only `add` creates the file; `serve` still needs it to exist.
+- `--targets FILE` works on all of these. Only `add` creates the file; a missing file counts as no targets, so `serve` starts with an empty list.
 
 ### `reader`
 
